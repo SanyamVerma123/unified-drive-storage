@@ -278,9 +278,11 @@ export function FilePreviewModal({
       className="flex max-h-[92vh] flex-col overflow-hidden rounded-[28px]"
     >
       {/* Top Drive Viewer Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b glass-divider px-4 py-3.5 sm:px-6">
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <FilePocketThumb kind={file.kind} size="sm" />
+      <div className="flex flex-col gap-3 border-b glass-divider px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+        <div className="flex w-full min-w-0 items-center gap-3 sm:flex-1">
+          <div className="shrink-0">
+            <FilePocketThumb kind={file.kind} size="sm" />
+          </div>
           <div className="min-w-0 flex-1">
             {isEditingName ? (
               <form
@@ -302,7 +304,7 @@ export function FilePreviewModal({
                 />
                 <button
                   type="submit"
-                  className="glass-btn-primary rounded-full px-3 py-1 text-[11px] font-semibold text-white"
+                  className="glass-btn-primary shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold text-white"
                 >
                   Save
                 </button>
@@ -312,7 +314,7 @@ export function FilePreviewModal({
                     setDraftName(file.name)
                     setIsEditingName(false)
                   }}
-                  className="glass-btn rounded-full px-2.5 py-1 text-[11px]"
+                  className="glass-btn shrink-0 rounded-full px-2.5 py-1 text-[11px]"
                 >
                   Cancel
                 </button>
@@ -326,44 +328,47 @@ export function FilePreviewModal({
                   <button
                     type="button"
                     onClick={() => setIsEditingName(true)}
-                    className="glass-btn rounded-full px-2 py-0.5 text-[10px] font-medium glass-muted hover:text-current"
+                    className="glass-btn shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium glass-muted hover:text-current"
                   >
                     Rename
                   </button>
                 )}
               </div>
             )}
-            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] glass-muted">
-              <span>{ext || file.kind}</span>
-              <span>•</span>
-              <span>{file.sizeLabel}</span>
+            <div className="mt-0.5 flex items-center gap-1.5 overflow-hidden whitespace-nowrap text-[11px] glass-muted">
+              <span className="shrink-0">{ext || file.kind}</span>
+              <span className="shrink-0">•</span>
+              <span className="shrink-0">{file.sizeLabel}</span>
+              <span className="shrink-0">•</span>
               {ownerAccount && poolMode === 'split' ? (
-                <>
-                  <span>•</span>
-                  <span className="inline-flex items-center gap-1 font-medium">
-                    <GoogleDriveMark size={12} />
-                    {ownerAccount.email}
-                  </span>
-                </>
+                <span className="inline-flex min-w-0 items-center gap-1 truncate font-medium">
+                  <GoogleDriveMark size={12} />
+                  <span className="truncate">{ownerAccount.email}</span>
+                </span>
               ) : (
-                <>
-                  <span>•</span>
-                  <span className="inline-flex items-center gap-1 font-medium">
-                    <GoogleDriveMark size={12} />
-                    Unified Bucket
-                  </span>
-                </>
+                <span className="inline-flex min-w-0 items-center gap-1 truncate font-medium">
+                  <GoogleDriveMark size={12} />
+                  <span className="truncate">Unified Bucket</span>
+                </span>
               )}
             </div>
           </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close file viewer"
+            className="glass-btn flex h-9 w-9 shrink-0 items-center justify-center rounded-full sm:hidden"
+          >
+            <UiIcon name="close" size={17} />
+          </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full items-center gap-2 overflow-x-auto pb-0.5 sm:w-auto sm:shrink-0 sm:pb-0">
           <button
             type="button"
             onClick={handleOpenWithExternalApp}
             aria-label="Open file with external app or viewer"
-            className="glass-btn-primary flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-white"
+            className="glass-btn-primary flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-white"
           >
             <UiIcon name="external" size={14} />
             <span>Open</span>
@@ -372,7 +377,7 @@ export function FilePreviewModal({
             type="button"
             onClick={handleDownload}
             aria-label="Download file"
-            className="glass-btn flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium"
+            className="glass-btn flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium"
           >
             <UiIcon name="download" size={14} />
             <span className="hidden sm:inline">Download</span>
@@ -382,7 +387,7 @@ export function FilePreviewModal({
               type="button"
               onClick={() => onShareFile(file)}
               aria-label="Share file via Pails link"
-              className="glass-btn flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium"
+              className="glass-btn flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium"
             >
               <UiIcon name="shared" size={14} />
               <span className="hidden sm:inline">Share</span>
@@ -393,7 +398,7 @@ export function FilePreviewModal({
               type="button"
               onClick={() => onToggleStar(file.id)}
               aria-pressed={Boolean(file.starred)}
-              className={`glass-btn flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium ${
+              className={`glass-btn flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium ${
                 file.starred ? 'text-amber-500' : ''
               }`}
             >
@@ -405,7 +410,7 @@ export function FilePreviewModal({
             type="button"
             onClick={onClose}
             aria-label="Close file viewer"
-            className="glass-btn flex h-9 w-9 items-center justify-center rounded-full"
+            className="glass-btn hidden h-9 w-9 shrink-0 items-center justify-center rounded-full sm:flex"
           >
             <UiIcon name="close" size={17} />
           </button>
