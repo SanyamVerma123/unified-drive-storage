@@ -330,11 +330,10 @@ export function LibraryHomeView({
                       </span>
                     </div>
                     <p className="mt-2 text-[11px] leading-4 text-white/85">
-                      • {accounts.length} Google {accounts.length === 1 ? 'Drive' : 'Drives'} synced
-                      ({storageTotalGb} GB combined capacity).
-                    </p>
-                    <p className="mt-1.5 text-[11px] leading-4 text-white/85">
-                      • Yoana Tika shared Milestone 2026.
+                      •{' '}
+                      {accounts.length > 0
+                        ? `${accounts.length} Google ${accounts.length === 1 ? 'Drive' : 'Drives'} synced (${storageTotalGb} GB combined capacity).`
+                        : 'No Google Drives connected yet. Connect an account to start pooling storage.'}
                     </p>
                   </div>
                 )}
@@ -342,35 +341,81 @@ export function LibraryHomeView({
             </div>
           </div>
 
-          {/* Responsive Hero Folder Grid */}
-          <div className="relative z-10 mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-            {heroFolders.map((folder) => {
-              const count = getFolderTotalCount(folder.id)
-              return (
-                <button
-                  key={folder.id}
-                  type="button"
-                  onClick={() => onOpenFolder(folder.id)}
-                  className="glass-card-strong group rounded-[20px] p-3.5 text-left transition hover:-translate-y-1 sm:p-4"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <FolderPocketThumb
-                      accent={folder.accent}
-                      previewTypes={folder.previewTypes}
-                      size="sm"
-                    />
-                    <HeroAvatarCluster list={folder.collaborators} />
-                  </div>
-                  <p className="mt-5 truncate text-sm font-bold group-hover:text-[var(--glass-accent-text)] sm:mt-6">
-                    {folder.name}
-                  </p>
-                  <p className="glass-muted mt-0.5 text-[11px]">
-                    {count} {count === 1 ? 'Total Item' : 'Total Items'}
-                  </p>
-                </button>
-              )
-            })}
-          </div>
+          {/* Responsive Hero Folder Grid or Clean Onboarding Card */}
+          {heroFolders.length > 0 ? (
+            <div className="relative z-10 mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+              {heroFolders.map((folder) => {
+                const count = getFolderTotalCount(folder.id)
+                return (
+                  <button
+                    key={folder.id}
+                    type="button"
+                    onClick={() => onOpenFolder(folder.id)}
+                    className="glass-card-strong group rounded-[20px] p-3.5 text-left transition hover:-translate-y-1 sm:p-4"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <FolderPocketThumb
+                        accent={folder.accent}
+                        previewTypes={folder.previewTypes}
+                        size="sm"
+                      />
+                      <HeroAvatarCluster list={folder.collaborators} />
+                    </div>
+                    <p className="mt-5 truncate text-sm font-bold group-hover:text-[var(--glass-accent-text)] sm:mt-6">
+                      {folder.name}
+                    </p>
+                    <p className="glass-muted mt-0.5 text-[11px]">
+                      {count} {count === 1 ? 'Total Item' : 'Total Items'}
+                    </p>
+                  </button>
+                )
+              })}
+            </div>
+          ) : (
+            <div className="glass-card-strong relative z-10 mt-5 flex flex-wrap items-center justify-between gap-4 rounded-[20px] p-4 sm:p-5">
+              <div>
+                <p className="text-sm font-bold">
+                  {accounts.length > 0
+                    ? 'Your unified bucket is ready'
+                    : 'Connect your Google Drives into one bucket'}
+                </p>
+                <p className="glass-muted mt-0.5 text-xs">
+                  {accounts.length > 0
+                    ? 'Upload any file or create a folder to organize your storage.'
+                    : 'Link one or more Gmail / Google accounts to combine storage and manage files seamlessly.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {accounts.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={onOpenConnect}
+                    className="glass-btn-primary inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold text-white"
+                  >
+                    <GoogleDriveMark size={14} />
+                    <span>Connect Google Drive</span>
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onOpenCreateModal('folder')}
+                      className="glass-btn rounded-full px-4 py-2 text-xs font-semibold"
+                    >
+                      New Folder
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenCreateModal('file')}
+                      className="glass-btn-primary rounded-full px-4 py-2 text-xs font-semibold text-white"
+                    >
+                      Upload File
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
         </section>
 
         {/* Combined Storage Collection Strip */}
@@ -466,9 +511,21 @@ export function LibraryHomeView({
                   : trimmedQuery
                     ? `No files match “${trimmedQuery}”.`
                     : fileCategory !== 'All files'
-                      ? `No ${fileCategory} files in your connected drives yet.`
-                      : 'No files in your connected drives yet.'}
+                      ? `No ${fileCategory} files in your unified bucket yet.`
+                      : accounts.length === 0
+                        ? 'Connect a Google Drive to start uploading and viewing files in your unified bucket.'
+                        : 'No files in your unified bucket yet.'}
               </p>
+              {accounts.length === 0 && !trimmedQuery && fileCategory === 'All files' && (
+                <button
+                  type="button"
+                  onClick={onOpenConnect}
+                  className="glass-btn-primary inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold text-white"
+                >
+                  <GoogleDriveMark size={13} />
+                  <span>Connect Google Drive</span>
+                </button>
+              )}
               {(trimmedQuery || fileCategory !== 'All files') && (
                 <button
                   type="button"
@@ -537,53 +594,55 @@ export function LibraryHomeView({
         </section>
 
         {/* RECENT SHARED FOLDERS */}
-        <section className="mt-7">
-          <div className="flex items-center justify-between">
-            <h2 className="font-serif text-2xl tracking-tight">Recent shared folders</h2>
-            <button
-              type="button"
-              onClick={onOpenShared}
-              className="glass-muted text-xs font-medium hover:underline"
-            >
-              View more
-            </button>
-          </div>
-
-          <div className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {sharedFolders.map((folder) => (
+        {sharedFolders.length > 0 && (
+          <section className="mt-7">
+            <div className="flex items-center justify-between">
+              <h2 className="font-serif text-2xl tracking-tight">Recent shared folders</h2>
               <button
-                key={folder.id}
                 type="button"
-                onClick={() => onOpenFolder(folder.id)}
-                className="glass-card group flex items-center gap-3.5 rounded-[20px] p-3 text-left transition hover:-translate-y-0.5"
+                onClick={onOpenShared}
+                className="glass-muted text-xs font-medium hover:underline"
               >
-                <FolderPocketThumb
-                  accent={folder.accent}
-                  previewTypes={folder.previewTypes}
-                  size="md"
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[13px] font-semibold group-hover:text-[var(--glass-accent-text)]">
-                    {folder.name}
-                  </p>
-                  <p className="glass-muted mt-0.5 text-[11px]">{folder.sharedBy?.invitedAgo}</p>
-                  {folder.sharedBy && (
-                    <div className="mt-1.5 flex items-center gap-1.5 text-[11px]">
-                      <span className="glass-muted">From</span>
-                      <span
-                        className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[8px] font-bold text-white"
-                        style={{ backgroundColor: folder.sharedBy.avatarBg }}
-                      >
-                        {folder.sharedBy.initials}
-                      </span>
-                      <span className="truncate font-medium">{folder.sharedBy.name}</span>
-                    </div>
-                  )}
-                </div>
+                View more
               </button>
-            ))}
-          </div>
-        </section>
+            </div>
+
+            <div className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {sharedFolders.map((folder) => (
+                <button
+                  key={folder.id}
+                  type="button"
+                  onClick={() => onOpenFolder(folder.id)}
+                  className="glass-card group flex items-center gap-3.5 rounded-[20px] p-3 text-left transition hover:-translate-y-0.5"
+                >
+                  <FolderPocketThumb
+                    accent={folder.accent}
+                    previewTypes={folder.previewTypes}
+                    size="md"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13px] font-semibold group-hover:text-[var(--glass-accent-text)]">
+                      {folder.name}
+                    </p>
+                    <p className="glass-muted mt-0.5 text-[11px]">{folder.sharedBy?.invitedAgo}</p>
+                    {folder.sharedBy && (
+                      <div className="mt-1.5 flex items-center gap-1.5 text-[11px]">
+                        <span className="glass-muted">From</span>
+                        <span
+                          className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[8px] font-bold text-white"
+                          style={{ backgroundColor: folder.sharedBy.avatarBg }}
+                        >
+                          {folder.sharedBy.initials}
+                        </span>
+                        <span className="truncate font-medium">{folder.sharedBy.name}</span>
+                      </div>
+                    )}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
       </div>
 
       {/* RIGHT SIDEBAR COLUMN */}
@@ -633,78 +692,86 @@ export function LibraryHomeView({
             </button>
           </div>
           <div className="mt-3 space-y-2.5">
-            {recentlyAddedFiles.map((file) => {
-              const ext = getFileExtension(file.name)
-              return (
-                <button
-                  key={file.id}
-                  type="button"
-                  onClick={() => onOpenFile(file.id)}
-                  className="glass-card group flex w-full items-center gap-3 rounded-[18px] p-2.5 text-left transition hover:-translate-y-0.5"
-                >
-                  <FilePocketThumb kind={file.kind} size="sm" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <p className="truncate text-xs font-semibold group-hover:text-[var(--glass-accent-text)]">
-                        {formatFileTitle(file.name)}
+            {recentlyAddedFiles.length === 0 ? (
+              <div className="glass-subpanel glass-muted rounded-[18px] p-4 text-center text-xs">
+                No files uploaded yet.
+              </div>
+            ) : (
+              recentlyAddedFiles.map((file) => {
+                const ext = getFileExtension(file.name)
+                return (
+                  <button
+                    key={file.id}
+                    type="button"
+                    onClick={() => onOpenFile(file.id)}
+                    className="glass-card group flex w-full items-center gap-3 rounded-[18px] p-2.5 text-left transition hover:-translate-y-0.5"
+                  >
+                    <FilePocketThumb kind={file.kind} size="sm" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <p className="truncate text-xs font-semibold group-hover:text-[var(--glass-accent-text)]">
+                          {formatFileTitle(file.name)}
+                        </p>
+                        {ext && (
+                          <span className="glass-surface-subtle glass-muted shrink-0 rounded px-1 py-0.5 text-[9px] font-semibold">
+                            {ext}
+                          </span>
+                        )}
+                      </div>
+                      <p className="glass-muted mt-0.5 text-[10px]">
+                        {file.kind} • {file.sizeLabel}
                       </p>
-                      {ext && (
-                        <span className="glass-surface-subtle glass-muted shrink-0 rounded px-1 py-0.5 text-[9px] font-semibold">
-                          {ext}
-                        </span>
-                      )}
+                      <p className="glass-muted mt-0.5 text-[10px]">{file.uploadedAgo}</p>
                     </div>
-                    <p className="glass-muted mt-0.5 text-[10px]">
-                      {file.kind} • {file.sizeLabel}
-                    </p>
-                    <p className="glass-muted mt-0.5 text-[10px]">{file.uploadedAgo}</p>
-                  </div>
-                </button>
-              )
-            })}
+                  </button>
+                )
+              })
+            )}
           </div>
         </div>
 
         {/* Recent Collaborators */}
-        <div className="mt-6">
-          <div className="flex items-center justify-between">
-            <h2 className="font-serif text-xl">Recent collaborators</h2>
-            <button
-              type="button"
-              onClick={onOpenShared}
-              className="glass-muted text-[11px] hover:underline"
-            >
-              View more
-            </button>
-          </div>
-          <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-            {COLLABORATORS.map((person) => (
+        {COLLABORATORS.length > 0 && (
+          <div className="mt-6">
+            <div className="flex items-center justify-between">
+              <h2 className="font-serif text-xl">Recent collaborators</h2>
               <button
-                key={person.id}
                 type="button"
-                onClick={() => onOpenFolder(person.folderId)}
-                className="glass-card group overflow-hidden rounded-[18px] p-2 text-left transition hover:-translate-y-0.5"
+                onClick={onOpenShared}
+                className="glass-muted text-[11px] hover:underline"
               >
-                <div
-                  className={`relative flex h-20 w-full items-end overflow-hidden rounded-[13px] bg-gradient-to-br ${person.gradient} p-2 text-white`}
-                >
-                  <span className="absolute right-2 top-2 rounded-full bg-white/20 px-1.5 py-0.5 text-[9px] font-bold backdrop-blur-xs">
-                    {person.initials}
-                  </span>
-                  <span className="text-[9px] text-white/90">{person.role}</span>
-                </div>
-                <p className="mt-2 truncate text-xs font-semibold">{person.name}</p>
-                <p className="glass-muted mt-0.5 flex items-center gap-1 truncate text-[10px]">
-                  <span
-                    className="h-2 w-2.5 shrink-0 rounded-[2px]"
-                    style={{ backgroundColor: person.accentDot }}
-                  />
-                  <span className="truncate">{person.folderName}</span>
-                </p>
+                View more
               </button>
-            ))}
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+              {COLLABORATORS.map((person) => (
+                <button
+                  key={person.id}
+                  type="button"
+                  onClick={() => onOpenFolder(person.folderId)}
+                  className="glass-card group overflow-hidden rounded-[18px] p-2 text-left transition hover:-translate-y-0.5"
+                >
+                  <div
+                    className={`relative flex h-20 w-full items-end overflow-hidden rounded-[13px] bg-gradient-to-br ${person.gradient} p-2 text-white`}
+                  >
+                    <span className="absolute right-2 top-2 rounded-full bg-white/20 px-1.5 py-0.5 text-[9px] font-bold backdrop-blur-xs">
+                      {person.initials}
+                    </span>
+                    <span className="text-[9px] text-white/90">{person.role}</span>
+                  </div>
+                  <p className="mt-2 truncate text-xs font-semibold">{person.name}</p>
+                  <p className="glass-muted mt-0.5 flex items-center gap-1 truncate text-[10px]">
+                    <span
+                      className="h-2 w-2.5 shrink-0 rounded-[2px]"
+                      style={{ backgroundColor: person.accentDot }}
+                    />
+                    <span className="truncate">{person.folderName}</span>
+                  </p>
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Uploads Widget */}
         <div className="glass-card-strong mt-6 rounded-[22px] p-4">

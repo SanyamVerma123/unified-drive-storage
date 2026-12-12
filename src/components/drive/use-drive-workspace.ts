@@ -35,9 +35,9 @@ export function useDriveWorkspace() {
   // Profile & Glassmorphism Studio state
   const [glassTheme, setGlassTheme] = useState<GlassThemeId>('sunlit-amber')
   const [previewTheme, setPreviewTheme] = useState<GlassThemeId | null>(null)
-  const [userName, setUserName] = useState('Emir')
-  const [userHandle, setUserHandle] = useState('emir.work@gmail.com')
-  const [userRole, setUserRole] = useState('Creative Director')
+  const [userName, setUserName] = useState('Workspace')
+  const [userHandle, setUserHandle] = useState('Not connected')
+  const [userRole, setUserRole] = useState('Unified Bucket')
   const [avatarGradient, setAvatarGradient] = useState('from-[#ea580c] to-[#f59e0b]')
 
   // Multi-Account Google Drive & Workspace Records
@@ -53,7 +53,7 @@ export function useDriveWorkspace() {
   const [showAllHomeFiles, setShowAllHomeFiles] = useState(false)
   const [heroMenuOpen, setHeroMenuOpen] = useState(false)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
-  const [hasUnreadNotifications, setHasUnreadNotifications] = useState(true)
+  const [hasUnreadNotifications, setHasUnreadNotifications] = useState(false)
   const [profileModalOpen, setProfileModalOpen] = useState(false)
   const [connectModalOpen, setConnectModalOpen] = useState(false)
   const [createModalMode, setCreateModalMode] = useState<'folder' | 'file' | null>(null)
@@ -110,11 +110,18 @@ export function useDriveWorkspace() {
         ? ((await filesRes.json()) as { folders?: DriveFolder[]; files?: DriveFile[] })
         : { folders: [], files: [] }
 
-      // Replace sample demo workspace with the user's real live Google Drive pool
+      // Populate workspace with the user's real live Google Drive pool
       setAccounts(liveAccounts)
       setFolders(filesData.folders ?? [])
       setFiles(filesData.files ?? [])
       setUploads([])
+      setHasUnreadNotifications(true)
+
+      const primary = liveAccounts.find((a) => a.isPrimary) ?? liveAccounts[0]
+      if (primary) {
+        setUserName((prev) => (prev === 'Workspace' ? primary.label.replace(/ Drive$/i, '') : prev))
+        setUserHandle((prev) => (prev === 'Not connected' ? primary.email : prev))
+      }
     } catch {
       // Keep local workspace intact if network request fails
     }
@@ -230,7 +237,7 @@ export function useDriveWorkspace() {
 
   const effectiveTheme = previewTheme ?? glassTheme
   const storageTotals = useMemo(() => computeStorageTotals(accounts), [accounts])
-  const firstName = userName.trim().split(/\s+/)[0] || 'Emir'
+  const firstName = userName.trim().split(/\s+/)[0] || 'there'
 
   const heroFolders = useMemo(
     () => folders.filter((f) => f.parentId === null).slice(0, 5),
@@ -558,7 +565,22 @@ export function useDriveWorkspace() {
       const remaining = accounts.filter((a) => a.id !== accountId)
 
       if (remaining.length === 0) {
-        showToast('Keep at least one Google Drive connected to your workspace')
+        setAccounts([])
+        setFolders([])
+        setFiles([])
+        setUploads([])
+        setCurrentFolderId(null)
+        setAccountFilter('all')
+        setUserName('Workspace')
+        setUserHandle('Not connected')
+        if (removed?.isLiveOAuth) {
+          void fetch('/api/google/disconnect', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ accountId }),
+          })
+        }
+        showToast('Disconnected Google Drive')
         return
       }
 

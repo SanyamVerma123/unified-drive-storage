@@ -308,7 +308,11 @@ export function StorageAndSettingsView({
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="font-serif text-xl">Unified Bucket Engine</h2>
                   <span className="glass-success-badge rounded-full px-2.5 py-0.5 text-[10px] font-semibold">
-                    {stats.activeCount > 0 ? 'Auto-Routing Active' : 'All Drives Paused'}
+                    {accounts.length === 0
+                      ? 'Ready to Connect'
+                      : stats.activeCount > 0
+                        ? 'Auto-Routing Active'
+                        : 'All Drives Paused'}
                   </span>
                 </div>
                 <p className="mt-2 text-xs leading-5 glass-muted">

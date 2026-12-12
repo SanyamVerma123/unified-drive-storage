@@ -72,11 +72,7 @@ export function FolderExplorer({
   onRequestNewFile,
 }: FolderExplorerProps) {
   const [layoutMode, setLayoutMode] = useState<'grid' | 'list'>('grid')
-  const [expandedIds, setExpandedIds] = useState<string[]>([
-    'fld-stuffed',
-    'fld-rebranding',
-    'fld-milestone',
-  ])
+  const [expandedIds, setExpandedIds] = useState<string[]>([])
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
 
   const toggleTreeExpand = (id: string) => {

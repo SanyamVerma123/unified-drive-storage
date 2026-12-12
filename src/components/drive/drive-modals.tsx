@@ -1234,9 +1234,9 @@ export function ProfileGlassModal({
   const saveAndClose = (e: React.FormEvent) => {
     e.preventDefault()
     onUpdateProfile({
-      name: name.trim() || 'Emir',
-      handle: handle.trim() || 'emir.work@gmail.com',
-      role: role.trim() || 'Creative Director',
+      name: name.trim() || 'Workspace',
+      handle: handle.trim() || 'Not connected',
+      role: role.trim() || 'Unified Bucket',
       avatarGradient: grad,
       glassTheme: draftTheme,
     })
@@ -1282,9 +1282,9 @@ export function ProfileGlassModal({
               {(name.trim()[0] ?? 'E').toUpperCase()}
             </span>
             <div>
-              <p className="text-sm font-semibold">{name.trim() || 'Emir'}</p>
+              <p className="text-sm font-semibold">{name.trim() || 'Workspace'}</p>
               <p className="text-xs glass-muted">
-                {role.trim() || 'Creative Director'} · {handle.trim() || 'emir.work@gmail.com'}
+                {role.trim() || 'Unified Bucket'} · {handle.trim() || 'Not connected'}
               </p>
             </div>
           </div>
@@ -1742,8 +1742,8 @@ export function CreateItemModal({
 
           {connectedAccounts.length === 0 && (
             <p className="glass-danger-text text-[11px] font-medium">
-              All connected Google Drives are currently paused. Resume a Drive in Storage or
-              Settings to create new items.
+              No active Google Drive connected yet. Click &ldquo;Connect Drive&rdquo; in the top bar
+              (or resume a paused Drive in Settings) before uploading or creating items.
             </p>
           )}
         </div>
