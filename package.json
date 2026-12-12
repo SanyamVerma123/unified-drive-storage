@@ -1,16 +1,13 @@
 {
-  "name": "figma-make-app",
+  "name": "pails-unified-drive",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "NODE_OPTIONS=\"${NODE_OPTIONS:-} --no-deprecation\" next dev --port ${PORT:-3000} --hostname ${FIGMA_DEV_SERVER_HOST:-0.0.0.0}",
-    "build": "NODE_OPTIONS=\"${NODE_OPTIONS:-} --no-deprecation\" payload build",
-    "start": "NODE_OPTIONS=\"${NODE_OPTIONS:-} --no-deprecation\" next start",
-    "format": "oxfmt",
-    "generate:importmap": "NODE_OPTIONS=\"${NODE_OPTIONS:-} --no-deprecation\" payload generate:importmap",
-    "generate:types": "NODE_OPTIONS=\"${NODE_OPTIONS:-} --no-deprecation\" payload generate:types",
-    "payload": "NODE_OPTIONS=\"${NODE_OPTIONS:-} --no-deprecation\" payload"
+    "dev": "next dev --port ${PORT:-3000}",
+    "build": "next build",
+    "start": "next start",
+    "format": "oxfmt"
   },
   "dependencies": {
     "@payloadcms/figma": "1.0.0-beta.6",
@@ -39,8 +36,7 @@
     "typescript": "6.0.3"
   },
   "engines": {
-    "node": "^24.22.3 || >=26.13.1",
-    "pnpm": "^9 || ^10 || ^11"
+    "node": ">=20.0.0"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
