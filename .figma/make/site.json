@@ -1,0 +1,10 @@
+{
+  "description": "Connect multiple Google Drive accounts and track combined storage in one clear dashboard, helping users manage cloud space at a glance.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
