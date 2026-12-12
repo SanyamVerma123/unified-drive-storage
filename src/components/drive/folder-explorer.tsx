@@ -25,6 +25,8 @@ export interface FolderExplorerProps {
   onSelectFolder: (folderId: string | null) => void
   onSelectAccountFilter: (accountId: string) => void
   onOpenFile: (file: DriveFile) => void
+  onShareFile: (file: DriveFile) => void
+  onShareFolder: (folder: DriveFolder) => void
   onToggleStarFile: (fileId: string) => void
   onDeleteFile: (fileId: string) => void
   onDeleteFolder: (folderId: string) => void
@@ -65,6 +67,8 @@ export function FolderExplorer({
   onSelectFolder,
   onSelectAccountFilter,
   onOpenFile,
+  onShareFile,
+  onShareFolder,
   onToggleStarFile,
   onDeleteFile,
   onDeleteFolder,
@@ -531,15 +535,26 @@ export function FolderExplorer({
                                 </button>
                               </>
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(fld.id)}
-                                aria-label={`Delete folder ${fld.name}`}
-                                className="glass-btn glass-danger-text inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-medium"
-                              >
-                                <UiIcon name="trash" size={11} />
-                                <span>Delete</span>
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => onShareFolder(fld)}
+                                  aria-label={`Share folder ${fld.name}`}
+                                  className="glass-btn inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-medium"
+                                >
+                                  <UiIcon name="shared" size={11} />
+                                  <span>Share</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(fld.id)}
+                                  aria-label={`Delete folder ${fld.name}`}
+                                  className="glass-btn glass-danger-text inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-medium"
+                                >
+                                  <UiIcon name="trash" size={11} />
+                                  <span>Delete</span>
+                                </button>
+                              </>
                             )}
                           </div>
                         ) : null}
@@ -696,6 +711,15 @@ export function FolderExplorer({
                                 : `${acc ? acc.email.split('@')[0] : 'Drive'} · ${file.uploadedAgo}`}
                             </p>
                           </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onShareFile(file)}
+                          aria-label={`Share ${file.name}`}
+                          title="Share via Pails link"
+                          className="glass-btn glass-muted flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:text-current"
+                        >
+                          <UiIcon name="shared" size={13} />
                         </button>
                         <button
                           type="button"

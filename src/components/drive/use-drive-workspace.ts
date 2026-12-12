@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   countFolderItems,
+  detectViewerFormat,
   formatByteSize,
   getFolderPath,
   inferFileKindFromMeta,
@@ -58,6 +59,12 @@ export function useDriveWorkspace() {
   const [connectModalOpen, setConnectModalOpen] = useState(false)
   const [createModalMode, setCreateModalMode] = useState<'folder' | 'file' | null>(null)
   const [previewFileId, setPreviewFileId] = useState<string | null>(null)
+  const [shareTarget, setShareTarget] = useState<{
+    kind: 'folder' | 'file'
+    accountId: string
+    externalId?: string
+    name: string
+  } | null>(null)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
   const [googleOAuthConfigured, setGoogleOAuthConfigured] = useState(false)
 
@@ -284,6 +291,20 @@ export function useDriveWorkspace() {
     () => (previewFile ? getFolderPath(previewFile.folderId, folders) : []),
     [previewFile, folders],
   )
+
+  const previewMediaSiblings = useMemo(() => {
+    if (!previewFile) return []
+    const isRoot =
+      previewFile.folderId === 'unified-root' || previewFile.folderId.startsWith('root-')
+    return files.filter((f) => {
+      const sameDir = isRoot
+        ? f.folderId === 'unified-root' || f.folderId.startsWith('root-')
+        : f.folderId === previewFile.folderId
+      if (!sameDir) return false
+      const fmt = detectViewerFormat(f)
+      return fmt === 'image' || fmt === 'video'
+    })
+  }, [files, previewFile])
 
   const navigateToTab = useCallback((tab: NavTab) => {
     setActiveTab(tab)
@@ -1032,6 +1053,24 @@ export function useDriveWorkspace() {
     [showToast],
   )
 
+  const handleShareFile = useCallback((file: DriveFile) => {
+    setShareTarget({
+      kind: 'file',
+      accountId: file.accountId,
+      externalId: file.externalId,
+      name: file.name,
+    })
+  }, [])
+
+  const handleShareFolder = useCallback((folder: DriveFolder) => {
+    setShareTarget({
+      kind: 'folder',
+      accountId: folder.accountId,
+      externalId: folder.externalId,
+      name: folder.name,
+    })
+  }, [])
+
   return {
     // State
     activeTab,
@@ -1060,6 +1099,8 @@ export function useDriveWorkspace() {
     createModalMode,
     previewFile,
     previewFolderPath,
+    previewMediaSiblings,
+    shareTarget,
     toastMessage,
     googleOAuthConfigured,
 
@@ -1089,6 +1130,9 @@ export function useDriveWorkspace() {
     setConnectModalOpen,
     setCreateModalMode,
     setPreviewFileId,
+    setShareTarget,
+    handleShareFile,
+    handleShareFolder,
     dismissToast,
     navigateToTab,
     openFolderInExplorer,

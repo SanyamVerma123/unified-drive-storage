@@ -6,6 +6,7 @@ import {
   CreateItemModal,
   FilePreviewModal,
   ProfileGlassModal,
+  ShareLinkModal,
 } from '@/components/drive/drive-modals'
 import { FolderExplorer } from '@/components/drive/folder-explorer'
 import { LibraryHomeView } from '@/components/drive/library-home-view'
@@ -159,6 +160,8 @@ export default function HomePage() {
               onSelectFolder={ws.setCurrentFolderId}
               onSelectAccountFilter={ws.setAccountFilter}
               onOpenFile={(file) => ws.setPreviewFileId(file.id)}
+              onShareFile={ws.handleShareFile}
+              onShareFolder={ws.handleShareFolder}
               onToggleStarFile={ws.handleToggleStarFile}
               onDeleteFile={ws.handleDeleteFile}
               onDeleteFolder={ws.handleDeleteFolder}
@@ -220,7 +223,10 @@ export default function HomePage() {
           accounts={ws.accounts}
           poolMode={ws.poolMode}
           folderPath={ws.previewFolderPath}
+          mediaSiblings={ws.previewMediaSiblings}
           onClose={() => ws.setPreviewFileId(null)}
+          onSelectFile={(id) => ws.setPreviewFileId(id)}
+          onShareFile={ws.handleShareFile}
           onToggleStar={ws.handleToggleStarFile}
           onMoveAccount={ws.handleMoveFileAccount}
           onUpdateNote={ws.handleUpdateNote}
@@ -228,6 +234,10 @@ export default function HomePage() {
           onRenameFile={ws.handleRenameFile}
           onOpenFolder={ws.openFolderInExplorer}
         />
+      )}
+
+      {ws.shareTarget && (
+        <ShareLinkModal target={ws.shareTarget} onClose={() => ws.setShareTarget(null)} />
       )}
 
       {ws.connectModalOpen && (

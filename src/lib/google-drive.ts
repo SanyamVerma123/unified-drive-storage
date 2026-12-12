@@ -56,7 +56,7 @@ function getEncryptionKey(): Buffer {
   return crypto.createHash('sha256').update(raw).digest()
 }
 
-function encryptPayload(value: string): string {
+export function encryptPayload(value: string): string {
   const iv = crypto.randomBytes(12)
   const cipher = crypto.createCipheriv('aes-256-gcm', getEncryptionKey(), iv)
   const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()])
@@ -64,7 +64,7 @@ function encryptPayload(value: string): string {
   return `${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`
 }
 
-function decryptPayload(token: string): string | null {
+export function decryptPayload(token: string): string | null {
   try {
     const [ivB64, tagB64, dataB64] = token.split('.')
     if (!ivB64 || !tagB64 || !dataB64) return null
@@ -156,6 +156,101 @@ export async function ensureFreshAccessToken(
     },
     refreshed: true,
   }
+}
+
+export interface ShareGrantPayload {
+  v: 1
+  kind: 'folder' | 'file'
+  itemId: string
+  name: string
+  ownerLabel: string
+  rt?: string
+  at?: string
+  exp: number
+}
+
+export function createShareToken(
+  payload: Omit<ShareGrantPayload, 'v' | 'exp'>,
+  ttlDays = 30,
+): string {
+  const full: ShareGrantPayload = {
+    v: 1,
+    ...payload,
+    exp: Date.now() + ttlDays * 24 * 60 * 60 * 1000,
+  }
+  return encryptPayload(JSON.stringify(full))
+}
+
+export function parseShareToken(token: string): ShareGrantPayload | null {
+  const decoded = decryptPayload(token)
+  if (!decoded) return null
+  try {
+    const parsed = JSON.parse(decoded) as ShareGrantPayload
+    if (parsed.v !== 1 || !parsed.itemId || Date.now() > parsed.exp) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+export async function resolveShareAccessToken(grant: ShareGrantPayload): Promise<string | null> {
+  if (grant.rt && isGoogleOAuthConfigured()) {
+    const res = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: process.env.GOOGLE_CLIENT_ID!,
+        client_secret: process.env.GOOGLE_CLIENT_SECRET!,
+        refresh_token: grant.rt,
+        grant_type: 'refresh_token',
+      }),
+      cache: 'no-store',
+    })
+    if (res.ok) {
+      const json = (await res.json()) as { access_token?: string }
+      if (json.access_token) return json.access_token
+    }
+  }
+  return grant.at ?? null
+}
+
+export async function fetchScopedFolderChildren(
+  accessToken: string,
+  folderId: string,
+): Promise<GoogleRawDriveItem[]> {
+  const url = new URL('https://www.googleapis.com/drive/v3/files')
+  url.searchParams.set('pageSize', '100')
+  url.searchParams.set(
+    'fields',
+    'files(id,name,mimeType,size,modifiedTime,starred,shared,parents,owners(displayName))',
+  )
+  url.searchParams.set('q', `'${folderId.replace(/'/g, "\\'")}' in parents and trashed = false`)
+  url.searchParams.set('orderBy', 'folder,modifiedTime desc')
+
+  const res = await fetch(url.toString(), {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    cache: 'no-store',
+  })
+  if (!res.ok) return []
+  const json = (await res.json()) as { files?: GoogleRawDriveItem[] }
+  return json.files ?? []
+}
+
+export async function fetchSingleDriveItem(
+  accessToken: string,
+  fileId: string,
+): Promise<GoogleRawDriveItem | null> {
+  const url = new URL(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`)
+  url.searchParams.set(
+    'fields',
+    'id,name,mimeType,size,modifiedTime,starred,shared,parents,owners(displayName)',
+  )
+  const res = await fetch(url.toString(), {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    cache: 'no-store',
+  })
+  if (!res.ok) return null
+  return (await res.json()) as GoogleRawDriveItem
 }
 
 export async function fetchGoogleDriveAbout(accessToken: string): Promise<{

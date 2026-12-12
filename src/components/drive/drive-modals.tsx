@@ -80,7 +80,11 @@ export function FilePreviewModal({
   accounts,
   poolMode,
   folderPath,
+  mediaSiblings,
+  readOnly = false,
   onClose,
+  onSelectFile,
+  onShareFile,
   onToggleStar,
   onMoveAccount,
   onUpdateNote,
@@ -92,7 +96,11 @@ export function FilePreviewModal({
   accounts: DriveAccount[]
   poolMode: PoolMode
   folderPath: DriveFolder[]
+  mediaSiblings?: DriveFile[]
+  readOnly?: boolean
   onClose: () => void
+  onSelectFile?: (fileId: string) => void
+  onShareFile?: (file: DriveFile) => void
   onToggleStar: (fileId: string) => void
   onMoveAccount: (fileId: string, targetAccountId: string) => void
   onUpdateNote: (fileId: string, nextLine: string) => void
@@ -108,6 +116,7 @@ export function FilePreviewModal({
   const [isEditingName, setIsEditingName] = useState(false)
   const [draftName, setDraftName] = useState(file.name)
   const [copiedCode, setCopiedCode] = useState(false)
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null)
 
   useEffect(() => {
     setPageIndex(1)
@@ -129,6 +138,70 @@ export function FilePreviewModal({
   const displayTitle = formatFileTitle(file.name)
   const viewerFormat = detectViewerFormat(file)
   const ext = getFileExtension(file.name)
+
+  // Swipe left/right navigation strictly for Photos & Videos in the same folder (not PDFs)
+  const siblings = mediaSiblings ?? []
+  const currentMediaIdx = siblings.findIndex((item) => item.id === file.id)
+  const isMediaGallery =
+    (viewerFormat === 'image' || viewerFormat === 'video') &&
+    siblings.length > 1 &&
+    currentMediaIdx >= 0 &&
+    Boolean(onSelectFile)
+
+  const goPrevMedia = () => {
+    if (!isMediaGallery || !onSelectFile) return
+    const prevIdx = (currentMediaIdx - 1 + siblings.length) % siblings.length
+    onSelectFile(siblings[prevIdx].id)
+  }
+
+  const goNextMedia = () => {
+    if (!isMediaGallery || !onSelectFile) return
+    const nextIdx = (currentMediaIdx + 1) % siblings.length
+    onSelectFile(siblings[nextIdx].id)
+  }
+
+  useEffect(() => {
+    if (!isMediaGallery || !onSelectFile) return
+    const handleArrowNav = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault()
+        const prevIdx = (currentMediaIdx - 1 + siblings.length) % siblings.length
+        onSelectFile(siblings[prevIdx].id)
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault()
+        const nextIdx = (currentMediaIdx + 1) % siblings.length
+        onSelectFile(siblings[nextIdx].id)
+      }
+    }
+    window.addEventListener('keydown', handleArrowNav)
+    return () => window.removeEventListener('keydown', handleArrowNav)
+  }, [isMediaGallery, currentMediaIdx, siblings, onSelectFile])
+
+  const handleStageTouchStart = (e: React.TouchEvent) => {
+    if (!isMediaGallery || e.touches.length !== 1) return
+    touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }
+  }
+
+  const handleStageTouchEnd = (e: React.TouchEvent) => {
+    if (!isMediaGallery || !touchStartRef.current || e.changedTouches.length !== 1) return
+    const dx = e.changedTouches[0].clientX - touchStartRef.current.x
+    const dy = e.changedTouches[0].clientY - touchStartRef.current.y
+    touchStartRef.current = null
+    if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      if (dx < 0) goNextMedia()
+      else goPrevMedia()
+    }
+  }
 
   const handleDownload = () => {
     if (file.previewUrl) {
@@ -249,13 +322,15 @@ export function FilePreviewModal({
                 <h2 id="file-viewer-title" className="truncate text-sm font-semibold sm:text-base">
                   {file.name}
                 </h2>
-                <button
-                  type="button"
-                  onClick={() => setIsEditingName(true)}
-                  className="glass-btn rounded-full px-2 py-0.5 text-[10px] font-medium glass-muted hover:text-current"
-                >
-                  Rename
-                </button>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingName(true)}
+                    className="glass-btn rounded-full px-2 py-0.5 text-[10px] font-medium glass-muted hover:text-current"
+                  >
+                    Rename
+                  </button>
+                )}
               </div>
             )}
             <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] glass-muted">
@@ -302,28 +377,30 @@ export function FilePreviewModal({
             <UiIcon name="download" size={14} />
             <span className="hidden sm:inline">Download</span>
           </button>
-          {file.webViewLink && (
-            <a
-              href={file.webViewLink}
-              target="_blank"
-              rel="noreferrer"
+          {!readOnly && onShareFile && (
+            <button
+              type="button"
+              onClick={() => onShareFile(file)}
+              aria-label="Share file via Pails link"
               className="glass-btn flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium"
             >
-              <GoogleDriveMark size={13} />
-              <span className="hidden sm:inline">Google Drive</span>
-            </a>
+              <UiIcon name="shared" size={14} />
+              <span className="hidden sm:inline">Share</span>
+            </button>
           )}
-          <button
-            type="button"
-            onClick={() => onToggleStar(file.id)}
-            aria-pressed={Boolean(file.starred)}
-            className={`glass-btn flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium ${
-              file.starred ? 'text-amber-500' : ''
-            }`}
-          >
-            <UiIcon name="star" size={15} filled={Boolean(file.starred)} />
-            <span className="hidden sm:inline">{file.starred ? 'Starred' : 'Star'}</span>
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => onToggleStar(file.id)}
+              aria-pressed={Boolean(file.starred)}
+              className={`glass-btn flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium ${
+                file.starred ? 'text-amber-500' : ''
+              }`}
+            >
+              <UiIcon name="star" size={15} filled={Boolean(file.starred)} />
+              <span className="hidden sm:inline">{file.starred ? 'Starred' : 'Star'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -337,8 +414,38 @@ export function FilePreviewModal({
 
       {/* Viewer Body: Left Universal Content Stage + Right Drive Inspector */}
       <div className="grid min-h-0 flex-1 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_310px]">
-        {/* Left Preview Stage */}
-        <div className="flex flex-col justify-between p-4 sm:p-7">
+        {/* Left Preview Stage (supports swipe left/right between photos & videos in same folder) */}
+        <div
+          className="relative flex flex-col justify-between p-4 sm:p-7"
+          style={isMediaGallery ? { touchAction: 'pan-y' } : undefined}
+          onTouchStart={handleStageTouchStart}
+          onTouchEnd={handleStageTouchEnd}
+        >
+          {isMediaGallery && (
+            <div className="mb-2.5 flex items-center justify-between gap-2 text-[11px]">
+              <span className="glass-pill rounded-full px-3 py-1 font-medium">
+                {currentMediaIdx + 1} / {siblings.length} in folder · Swipe or use arrows
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={goPrevMedia}
+                  aria-label="Previous photo or video in folder"
+                  className="glass-btn flex h-8 w-8 items-center justify-center rounded-full"
+                >
+                  <UiIcon name="arrow-left" size={14} />
+                </button>
+                <button
+                  type="button"
+                  onClick={goNextMedia}
+                  aria-label="Next photo or video in folder"
+                  className="glass-btn flex h-8 w-8 items-center justify-center rounded-full"
+                >
+                  <UiIcon name="arrow-right" size={14} />
+                </button>
+              </div>
+            </div>
+          )}
           {viewerFormat === 'image' ? (
             <div className="glass-subpanel relative flex min-h-[280px] flex-1 flex-col justify-between overflow-hidden rounded-[22px] p-5 sm:min-h-[360px]">
               <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[#f6a570]/25 via-[#7ba2f0]/20 to-[#1e293b]/30" />
@@ -861,44 +968,46 @@ export function FilePreviewModal({
           </div>
 
           {/* Delete File with Confirmation */}
-          <div className="mt-5 border-t glass-divider pt-4">
-            {confirmDelete ? (
-              <div className="glass-surface-subtle space-y-2.5 rounded-2xl p-3">
-                <p className="text-xs font-semibold glass-danger-text">Delete “{file.name}”?</p>
-                <p className="text-[11px] glass-muted">
-                  Removes this file from your workspace and frees {file.sizeLabel} in your pool.
-                </p>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDelete(false)}
-                    className="glass-btn flex-1 rounded-full py-1.5 text-[11px] font-medium"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onDeleteFile(file.id)
-                      onClose()
-                    }}
-                    className="flex-1 rounded-full bg-rose-600 py-1.5 text-[11px] font-semibold text-white transition hover:bg-rose-700"
-                  >
-                    Confirm Delete
-                  </button>
+          {!readOnly && (
+            <div className="mt-5 border-t glass-divider pt-4">
+              {confirmDelete ? (
+                <div className="glass-surface-subtle space-y-2.5 rounded-2xl p-3">
+                  <p className="text-xs font-semibold glass-danger-text">Delete “{file.name}”?</p>
+                  <p className="text-[11px] glass-muted">
+                    Removes this file from your workspace and frees {file.sizeLabel} in your pool.
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(false)}
+                      className="glass-btn flex-1 rounded-full py-1.5 text-[11px] font-medium"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDeleteFile(file.id)
+                        onClose()
+                      }}
+                      className="flex-1 rounded-full bg-rose-600 py-1.5 text-[11px] font-semibold text-white transition hover:bg-rose-700"
+                    >
+                      Confirm Delete
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(true)}
-                className="glass-btn glass-danger-text flex w-full items-center justify-center gap-1.5 rounded-full py-2.5 text-xs font-semibold"
-              >
-                <UiIcon name="trash" size={14} />
-                <span>Delete File</span>
-              </button>
-            )}
-          </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  className="glass-btn glass-danger-text flex w-full items-center justify-center gap-1.5 rounded-full py-2.5 text-xs font-semibold"
+                >
+                  <UiIcon name="trash" size={14} />
+                  <span>Delete File</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </GlassModalShell>
@@ -1769,6 +1878,161 @@ export function CreateItemModal({
           </button>
         </div>
       </form>
+    </GlassModalShell>
+  )
+}
+
+export function ShareLinkModal({
+  target,
+  onClose,
+}: {
+  target: {
+    kind: 'folder' | 'file'
+    accountId: string
+    externalId?: string
+    name: string
+  }
+  onClose: () => void
+}) {
+  const [shareUrl, setShareUrl] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [copied, setCopied] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    const generate = async () => {
+      if (!target.externalId) {
+        setError(
+          'This item is local only. Upload or create it while connected to Google Drive to generate a cloud share link.',
+        )
+        setLoading(false)
+        return
+      }
+      setLoading(true)
+      setError('')
+      try {
+        const res = await fetch('/api/share/create', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            kind: target.kind,
+            accountId: target.accountId,
+            externalId: target.externalId,
+            name: target.name,
+          }),
+        })
+        const json = (await res.json()) as { shareUrl?: string; error?: string }
+        if (cancelled) return
+        if (!res.ok || !json.shareUrl) {
+          setError(json.error || 'Could not generate share link.')
+        } else {
+          setShareUrl(json.shareUrl)
+        }
+      } catch {
+        if (!cancelled) setError('Network error while creating share link.')
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }
+    void generate()
+    return () => {
+      cancelled = true
+    }
+  }, [target])
+
+  const handleCopy = async () => {
+    if (!shareUrl) return
+    await navigator.clipboard?.writeText(shareUrl)
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 2000)
+  }
+
+  const handleNativeShare = async () => {
+    if (!shareUrl || typeof navigator === 'undefined' || !navigator.share) return
+    try {
+      await navigator.share({
+        title: `Shared via Pails: ${target.name}`,
+        text: `Open ${target.name} in Pails`,
+        url: shareUrl,
+      })
+    } catch {
+      // user cancelled
+    }
+  }
+
+  return (
+    <GlassModalShell
+      labelledBy="share-link-title"
+      onClose={onClose}
+      maxWidthClass="max-w-[490px]"
+      className="max-h-[92vh] overflow-y-auto rounded-[28px] p-6 sm:p-7"
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="glass-accent-text text-[10px] font-semibold uppercase tracking-[0.2em]">
+            SCOPED PAILS CLOUD SHARE
+          </p>
+          <h2 id="share-link-title" className="mt-1 font-serif text-2xl tracking-tight">
+            Share “{target.name}”
+          </h2>
+          <p className="glass-muted mt-1 text-xs leading-5">
+            Recipients open this exact {target.kind} directly inside your Pails app—no Google Drive
+            link, sign-in, or access to any other folders.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close share dialog"
+          className="glass-btn flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
+        >
+          <UiIcon name="close" size={15} />
+        </button>
+      </div>
+
+      <div className="mt-5">
+        {loading ? (
+          <div className="glass-subpanel rounded-2xl p-5 text-center text-xs glass-muted">
+            Generating encrypted Pails share link...
+          </div>
+        ) : error ? (
+          <div className="glass-subpanel rounded-2xl p-4 text-xs glass-danger-text">{error}</div>
+        ) : (
+          <div className="space-y-3">
+            <div className="glass-surface-subtle flex items-center gap-2 rounded-2xl p-2">
+              <input
+                readOnly
+                value={shareUrl}
+                aria-label="Pails share link"
+                onClick={(e) => e.currentTarget.select()}
+                className="min-w-0 flex-1 bg-transparent px-2 text-xs outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleCopy}
+                className="glass-btn-primary shrink-0 rounded-full px-4 py-2 text-xs font-semibold text-white"
+              >
+                {copied ? 'Copied' : 'Copy Link'}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] glass-muted">
+              <span>Valid 30 days · Scoped to this {target.kind} only</span>
+              {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
+                <button
+                  type="button"
+                  onClick={handleNativeShare}
+                  className="glass-btn inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-current"
+                >
+                  <UiIcon name="shared" size={13} />
+                  <span>Share via App…</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
     </GlassModalShell>
   )
 }
