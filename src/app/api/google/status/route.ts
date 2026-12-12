@@ -52,7 +52,7 @@ export async function GET(request: NextRequest) {
           badgeBg: `${fresh.color}24`,
           status: 'connected' as const,
           isPrimary: Boolean(fresh.isPrimary),
-          scopes: ['Full Drive Read & Write', 'Folders & Metadata', 'Share Permissions'],
+          scopes: ['App Files & Folders (drive.file)', 'Storage Quota', 'Upload & Sync'],
           lastSynced: 'Synced live',
           isLiveOAuth: true,
           breakdown: {

@@ -9,7 +9,7 @@ export const GOOGLE_DRIVE_SCOPES = [
   'openid',
   'email',
   'profile',
-  'https://www.googleapis.com/auth/drive',
+  'https://www.googleapis.com/auth/drive.file',
 ]
 
 const ACCOUNT_PALETTE = ['#d96b27', '#3b82f6', '#9333ea', '#0d9488', '#ec4899', '#eab308']

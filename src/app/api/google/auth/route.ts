@@ -29,7 +29,6 @@ export async function GET(request: NextRequest) {
   authUrl.searchParams.set('response_type', 'code')
   authUrl.searchParams.set('scope', GOOGLE_DRIVE_SCOPES.join(' '))
   authUrl.searchParams.set('access_type', 'offline')
-  authUrl.searchParams.set('include_granted_scopes', 'true')
   authUrl.searchParams.set('prompt', 'consent select_account')
   authUrl.searchParams.set('state', state)
   if (loginHint) {

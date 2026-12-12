@@ -41,10 +41,11 @@ export default function PrivacyPolicyPage() {
             <p className="glass-muted mt-2 text-xs leading-6 sm:text-sm">
               When you choose to connect one or more Google accounts to Pails
               (unified-drive-storage.vercel.app), we use Google OAuth 2.0 to request your basic
-              profile information (name and email address) and Google Drive permissions (
-              <code>https://www.googleapis.com/auth/drive</code>) solely to display your combined
-              storage pool, list your folders and files, stream previews, upload new files, and
-              manage items you explicitly create, rename, move, or delete.
+              profile information (name and email address) and Google Drive file permissions (
+              <code>https://www.googleapis.com/auth/drive.file</code>) solely to display your
+              combined storage pool, list folders and files created or opened with Pails, stream
+              previews, upload new files, and manage items you explicitly create, rename, move, or
+              delete.
             </p>
           </section>
 
