@@ -13,7 +13,7 @@ import {
 } from './drive-data'
 import { FilePocketThumb, FolderPocketThumb, GoogleDriveMark, UiIcon } from './drive-icons'
 import { UnifiedStorageStrip } from './storage-views'
-import type { HomeFileCategory, HomeSortOption } from './use-drive-workspace'
+import type { HomeFileCategory, HomeSortOption, PoolMode } from './use-drive-workspace'
 
 const FILE_CATEGORIES: HomeFileCategory[] = [
   'All files',
@@ -98,6 +98,7 @@ function UploadRing({
 interface LibraryHomeViewProps {
   firstName: string
   accounts: DriveAccount[]
+  poolMode: PoolMode
   heroFolders: DriveFolder[]
   sharedFolders: DriveFolder[]
   searchedFolders: DriveFolder[]
@@ -136,6 +137,7 @@ interface LibraryHomeViewProps {
 export function LibraryHomeView({
   firstName,
   accounts,
+  poolMode,
   heroFolders,
   sharedFolders,
   searchedFolders,
@@ -375,6 +377,7 @@ export function LibraryHomeView({
         <div className="mt-4 sm:mt-5">
           <UnifiedStorageStrip
             accounts={accounts}
+            poolMode={poolMode}
             onOpenConnect={onOpenConnect}
             onOpenStorageHub={onOpenStorageHub}
           />
@@ -507,7 +510,9 @@ export function LibraryHomeView({
                         <p className="glass-muted mt-1 flex items-center gap-1 truncate text-[10px]">
                           <GoogleDriveMark size={10} />
                           <span className="truncate">
-                            {ownerAcc ? ownerAcc.email.split('@')[0] : 'drive'} · {file.uploadedAgo}
+                            {poolMode === 'unified'
+                              ? `Unified Bucket · ${file.uploadedAgo}`
+                              : `${ownerAcc ? ownerAcc.email.split('@')[0] : 'drive'} · ${file.uploadedAgo}`}
                           </span>
                         </p>
                       </div>

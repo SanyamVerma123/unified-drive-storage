@@ -23,12 +23,14 @@ import { computeStorageTotals } from './storage-views'
 export type NavTab = 'Library' | 'Folders' | 'Storage' | 'Shared' | 'Starred' | 'Settings'
 export type HomeFileCategory = 'All files' | FileKind
 export type HomeSortOption = 'opened' | 'recent' | 'size'
+export type PoolMode = 'unified' | 'split'
 
 export function useDriveWorkspace() {
   // Navigation & folder drill-down state
   const [activeTab, setActiveTab] = useState<NavTab>('Library')
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null)
   const [accountFilter, setAccountFilter] = useState<string>('all')
+  const [poolMode, setPoolMode] = useState<PoolMode>('unified')
 
   // Profile & Glassmorphism Studio state
   const [glassTheme, setGlassTheme] = useState<GlassThemeId>('sunlit-amber')
@@ -108,47 +110,25 @@ export function useDriveWorkspace() {
         ? ((await filesRes.json()) as { folders?: DriveFolder[]; files?: DriveFile[] })
         : { folders: [], files: [] }
 
-      setAccounts((prev) => {
-        const localOnly = prev.filter((a) => !a.isLiveOAuth)
-        return [...liveAccounts, ...localOnly]
-      })
-
-      const liveVirtualRoots: DriveFolder[] = liveAccounts.map((acc) => ({
-        id: `root-${acc.id}`,
-        parentId: null,
-        name: acc.label || acc.email,
-        accountId: acc.id,
-        accent: 'blue',
-        collaborators: ['ME'],
-        updatedAgo: 'Live Google Drive',
-        previewTypes: ['PDF', 'Photos', 'Notes'],
-        isLiveGoogleItem: true,
-      }))
-
-      if (filesData.folders && filesData.folders.length > 0) {
-        setFolders((prev) => {
-          const localOnly = prev.filter((f) => !f.isLiveGoogleItem)
-          return [...liveVirtualRoots, ...filesData.folders!, ...localOnly]
-        })
-      } else {
-        setFolders((prev) => {
-          const localOnly = prev.filter((f) => !f.isLiveGoogleItem)
-          return [...liveVirtualRoots, ...localOnly]
-        })
-      }
-
-      if (filesData.files && filesData.files.length > 0) {
-        setFiles((prev) => {
-          const localOnly = prev.filter((f) => !f.isLiveGoogleItem)
-          return [...filesData.files!, ...localOnly]
-        })
-      }
+      // Replace sample demo workspace with the user's real live Google Drive pool
+      setAccounts(liveAccounts)
+      setFolders(filesData.folders ?? [])
+      setFiles(filesData.files ?? [])
+      setUploads([])
     } catch {
       // Keep local workspace intact if network request fails
     }
   }, [])
 
   useEffect(() => {
+    try {
+      const savedMode = window.localStorage.getItem('pails_pool_mode')
+      if (savedMode === 'unified' || savedMode === 'split') {
+        setPoolMode(savedMode)
+      }
+    } catch {
+      // ignore storage access issues
+    }
     void syncLiveGoogleWorkspace()
     const params = new URLSearchParams(window.location.search)
     const connectedEmail = params.get('connected')
@@ -618,6 +598,84 @@ export function useDriveWorkspace() {
     [accounts, accountFilter, showToast],
   )
 
+  const handleChangePoolMode = useCallback(
+    (nextMode: PoolMode) => {
+      setPoolMode(nextMode)
+      if (nextMode === 'unified') {
+        setAccountFilter('all')
+      }
+      try {
+        window.localStorage.setItem('pails_pool_mode', nextMode)
+      } catch {
+        // ignore storage errors
+      }
+      showToast(
+        nextMode === 'unified'
+          ? 'Combined all connected Drives into one unified bucket'
+          : 'Switched to per-Drive bucket classification',
+      )
+    },
+    [showToast],
+  )
+
+  const createFolderRecord = useCallback(
+    async ({
+      name,
+      parentId,
+      accountId,
+    }: {
+      name: string
+      parentId: string | null
+      accountId: string
+    }): Promise<{ id: string; externalId?: string } | null> => {
+      const targetAccount =
+        accounts.find((a) => a.id === accountId && a.status === 'connected') ??
+        accounts.find((a) => a.status === 'connected') ??
+        accounts[0]
+      if (!targetAccount) return null
+
+      const parentFolder = parentId ? folders.find((f) => f.id === parentId) : null
+
+      if (targetAccount.isLiveOAuth) {
+        try {
+          const res = await fetch('/api/google/folders', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              accountId: targetAccount.id,
+              name,
+              parentExternalId: parentFolder?.externalId ?? null,
+            }),
+          })
+          if (res.ok) {
+            const json = (await res.json()) as { folder?: { id: string } }
+            const extId = json.folder?.id
+            return {
+              id: extId ? `gf-${targetAccount.id}-${extId}` : `fld-${Date.now()}`,
+              externalId: extId,
+            }
+          }
+        } catch {
+          // fallback below
+        }
+      }
+
+      const created: DriveFolder = {
+        id: `fld-${Date.now()}`,
+        parentId,
+        name,
+        accountId: targetAccount.id,
+        accent: 'pink',
+        collaborators: [(userName.trim()[0] ?? 'E').toUpperCase()],
+        updatedAgo: 'Just now',
+        previewTypes: ['PDF', 'Notes'],
+      }
+      setFolders((prev) => [created, ...prev])
+      return { id: created.id }
+    },
+    [accounts, folders, userName],
+  )
+
   const handleCreateFolder = useCallback(
     async ({
       name,
@@ -629,50 +687,21 @@ export function useDriveWorkspace() {
       accountId: string
     }) => {
       const targetAccount = accounts.find((a) => a.id === accountId)
-      const parentFolder = parentId ? folders.find((f) => f.id === parentId) : null
-
+      const created = await createFolderRecord({ name, parentId, accountId })
+      if (!created) return
       if (targetAccount?.isLiveOAuth) {
-        try {
-          const res = await fetch('/api/google/folders', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              accountId,
-              name,
-              parentExternalId: parentFolder?.externalId ?? null,
-            }),
-          })
-          if (res.ok) {
-            await syncLiveGoogleWorkspace()
-            setActiveTab('Folders')
-            showToast(`Created folder "${name}" in Google Drive`)
-            return
-          }
-        } catch {
-          // fallback to local folder creation
-        }
+        await syncLiveGoogleWorkspace()
+      } else {
+        setCurrentFolderId(parentId)
       }
-
-      const created: DriveFolder = {
-        id: `fld-${Date.now()}`,
-        parentId,
-        name,
-        accountId,
-        accent: 'pink',
-        collaborators: [(userName.trim()[0] ?? 'E').toUpperCase()],
-        updatedAgo: 'Just now',
-        previewTypes: ['PDF', 'Notes'],
-      }
-      setFolders((prev) => [created, ...prev])
-      setCurrentFolderId(parentId)
       setActiveTab('Folders')
       showToast(`Created folder "${name}"`)
     },
-    [accounts, folders, showToast, syncLiveGoogleWorkspace, userName],
+    [accounts, createFolderRecord, showToast, syncLiveGoogleWorkspace],
   )
 
   const handleUploadFiles = useCallback(
-    async (selectedFiles: File[], folderId: string, accountId: string) => {
+    async (selectedFiles: File[], folderId: string, accountId: string, newFolderName?: string) => {
       const targetAccount =
         accounts.find((a) => a.id === accountId && a.status === 'connected') ??
         accounts.find((a) => a.status === 'connected') ??
@@ -683,7 +712,24 @@ export function useDriveWorkspace() {
         return
       }
 
-      const targetFolder = folders.find((f) => f.id === folderId)
+      let resolvedFolderId = folderId || 'unified-root'
+      let targetFolderExternalId = folders.find((f) => f.id === resolvedFolderId)?.externalId
+
+      if (newFolderName?.trim()) {
+        const parentForNew =
+          resolvedFolderId === 'unified-root' || resolvedFolderId.startsWith('root-')
+            ? null
+            : resolvedFolderId
+        const createdFolder = await createFolderRecord({
+          name: newFolderName.trim(),
+          parentId: parentForNew,
+          accountId: targetAccount.id,
+        })
+        if (createdFolder) {
+          resolvedFolderId = createdFolder.id
+          targetFolderExternalId = createdFolder.externalId
+        }
+      }
 
       if (targetAccount.isLiveOAuth) {
         const uploadItems: UploadingItem[] = selectedFiles.map((f, idx) => {
@@ -694,9 +740,9 @@ export function useDriveWorkspace() {
             kind: inferFileKindFromMeta(f.name, f.type),
             sizeLabel,
             sizeMb,
-            accountEmail: targetAccount.email,
+            accountEmail: poolMode === 'unified' ? 'Unified Bucket' : targetAccount.email,
             accountId: targetAccount.id,
-            folderId,
+            folderId: resolvedFolderId,
             progress: 4,
             ringColor: idx % 2 === 0 ? 'orange' : 'purple',
             paused: true,
@@ -715,7 +761,6 @@ export function useDriveWorkspace() {
             }
 
             try {
-              // 1. Try direct-to-Google resumable CORS upload for maximum speed & zero serverless cap
               const sessionRes = await fetch('/api/google/upload/session', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -724,7 +769,7 @@ export function useDriveWorkspace() {
                   mimeType: f.type || 'application/octet-stream',
                   size: f.size,
                   accountId: targetAccount.id,
-                  parentExternalId: targetFolder?.externalId,
+                  parentExternalId: targetFolderExternalId,
                 }),
               })
 
@@ -748,22 +793,29 @@ export function useDriveWorkspace() {
                     xhr.send(f)
                   })
                   setUploads((prev) => prev.filter((u) => u.id !== upId))
-                  showToast(`Uploaded "${f.name}" directly to ${targetAccount.email}`)
+                  showToast(
+                    poolMode === 'unified'
+                      ? `Uploaded "${f.name}" to Unified Bucket`
+                      : `Uploaded "${f.name}" directly to ${targetAccount.email}`,
+                  )
                   return
                 }
               }
 
-              // 2. Fallback to server multipart relay
               const form = new FormData()
               form.append('file', f)
               form.append('accountId', targetAccount.id)
-              if (targetFolder?.externalId) {
-                form.append('parentExternalId', targetFolder.externalId)
+              if (targetFolderExternalId) {
+                form.append('parentExternalId', targetFolderExternalId)
               }
               const res = await fetch('/api/google/upload', { method: 'POST', body: form })
               setUploads((prev) => prev.filter((u) => u.id !== upId))
               if (res.ok) {
-                showToast(`Uploaded "${f.name}" to ${targetAccount.email}`)
+                showToast(
+                  poolMode === 'unified'
+                    ? `Uploaded "${f.name}" to Unified Bucket`
+                    : `Uploaded "${f.name}" to ${targetAccount.email}`,
+                )
               } else {
                 showToast(`Failed to upload "${f.name}"`)
               }
@@ -803,9 +855,9 @@ export function useDriveWorkspace() {
             kind,
             sizeLabel,
             sizeMb,
-            accountEmail: targetAccount.email,
+            accountEmail: poolMode === 'unified' ? 'Unified Bucket' : targetAccount.email,
             accountId: targetAccount.id,
-            folderId,
+            folderId: resolvedFolderId,
             progress: 10,
             ringColor: idx % 2 === 0 ? 'orange' : 'purple',
             mimeType: rawFile.type || 'application/octet-stream',
@@ -818,11 +870,11 @@ export function useDriveWorkspace() {
       setUploads((prev) => [...queued, ...prev])
       showToast(
         queued.length === 1
-          ? `Uploading "${queued[0].name}" to ${targetAccount.email}`
-          : `Uploading ${queued.length} files to ${targetAccount.email}`,
+          ? `Uploading "${queued[0].name}" to ${poolMode === 'unified' ? 'Unified Bucket' : targetAccount.email}`
+          : `Uploading ${queued.length} files to ${poolMode === 'unified' ? 'Unified Bucket' : targetAccount.email}`,
       )
     },
-    [accounts, folders, showToast, syncLiveGoogleWorkspace],
+    [accounts, createFolderRecord, folders, poolMode, showToast, syncLiveGoogleWorkspace],
   )
 
   const handleCancelUpload = useCallback((uploadId: string) => {
@@ -836,44 +888,75 @@ export function useDriveWorkspace() {
   }, [])
 
   const handleCreateFile = useCallback(
-    ({
+    async ({
       name,
       kind,
       folderId,
       accountId,
+      newFolderName,
     }: {
       name: string
       kind: FileKind
       folderId: string
       accountId: string
+      newFolderName?: string
     }) => {
+      const targetAccount =
+        accounts.find((a) => a.id === accountId && a.status === 'connected') ??
+        accounts.find((a) => a.status === 'connected') ??
+        accounts[0]
+
+      if (targetAccount?.isLiveOAuth) {
+        const stubFile = new File([`${name}\nCreated in Pails Unified Storage.\n`], name, {
+          type: 'text/plain',
+        })
+        await handleUploadFiles([stubFile], folderId, targetAccount.id, newFolderName)
+        return
+      }
+
+      let resolvedFolderId = folderId || 'unified-root'
+      if (newFolderName?.trim()) {
+        const parentForNew =
+          resolvedFolderId === 'unified-root' || resolvedFolderId.startsWith('root-')
+            ? null
+            : resolvedFolderId
+        const createdFolder = await createFolderRecord({
+          name: newFolderName.trim(),
+          parentId: parentForNew,
+          accountId: targetAccount?.id ?? accountId,
+        })
+        if (createdFolder) {
+          resolvedFolderId = createdFolder.id
+        }
+      }
+
       setFiles((prev) => {
         const maxOrder = prev.reduce((max, item) => Math.max(max, item.uploadedOrder ?? 0), 0)
         const created: DriveFile = {
           id: `fil-${Date.now()}`,
-          folderId,
-          accountId,
+          folderId: resolvedFolderId,
+          accountId: targetAccount?.id ?? accountId,
           name,
           kind,
-          sizeMb: 2.4,
-          sizeLabel: '2.4 MB',
+          sizeMb: 0.1,
+          sizeLabel: '12 KB',
           uploadedAgo: 'Uploaded just now',
           uploadedOrder: maxOrder + 1,
           openedCount: 1,
           owner: userName,
           ownerInitials: (userName.trim()[0] ?? 'E').toUpperCase(),
           ownerColor: '#d96b27',
-          summary: 'Created inside your unified Google Drive workspace.',
+          summary: 'Created inside your unified storage bucket.',
           noteBody:
             kind === 'Notes'
-              ? ['• Fresh note ready for collaborative editing across your connected Drive.']
+              ? ['• Fresh note ready for editing across your unified bucket.']
               : undefined,
         }
         return [created, ...prev]
       })
-      showToast(`Added "${name}" to Drive`)
+      showToast(`Added "${name}" to ${poolMode === 'unified' ? 'Unified Bucket' : 'Drive'}`)
     },
-    [showToast, userName],
+    [accounts, createFolderRecord, handleUploadFiles, poolMode, showToast, userName],
   )
 
   const handleToggleUploadPause = useCallback((uploadId: string) => {
@@ -932,6 +1015,7 @@ export function useDriveWorkspace() {
     activeTab,
     currentFolderId,
     accountFilter,
+    poolMode,
     glassTheme,
     effectiveTheme,
     userName,
@@ -973,6 +1057,7 @@ export function useDriveWorkspace() {
     // Setters & handlers
     setCurrentFolderId,
     setAccountFilter,
+    handleChangePoolMode,
     setGlassTheme,
     setPreviewTheme,
     setSortBy,

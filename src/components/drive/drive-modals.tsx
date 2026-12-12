@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import React, { useEffect, useRef, useState } from 'react'
 import {
   detectViewerFormat,
@@ -15,6 +16,7 @@ import {
   type GlassThemeId,
 } from './drive-data'
 import { FilePocketThumb, GoogleDriveMark, UiIcon } from './drive-icons'
+import type { PoolMode } from './use-drive-workspace'
 
 const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/
 
@@ -76,6 +78,7 @@ function GlassModalShell({
 export function FilePreviewModal({
   file,
   accounts,
+  poolMode,
   folderPath,
   onClose,
   onToggleStar,
@@ -87,6 +90,7 @@ export function FilePreviewModal({
 }: {
   file: DriveFile
   accounts: DriveAccount[]
+  poolMode: PoolMode
   folderPath: DriveFolder[]
   onClose: () => void
   onToggleStar: (fileId: string) => void
@@ -148,6 +152,49 @@ export function FilePreviewModal({
     a.click()
     a.remove()
     URL.revokeObjectURL(url)
+  }
+
+  const handleOpenWithExternalApp = async () => {
+    // 1. Prefer OS native share / app chooser sheet (Gallery, Drive, PDF Viewer, Docs, etc.) when supported
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        if (file.previewUrl) {
+          const res = await fetch(file.previewUrl)
+          const blob = await res.blob()
+          const shareFile = new File([blob], file.name, {
+            type: file.mimeType || blob.type || 'application/octet-stream',
+          })
+          if (!navigator.canShare || navigator.canShare({ files: [shareFile] })) {
+            await navigator.share({ files: [shareFile], title: file.name })
+            return
+          }
+        }
+        if (file.webViewLink) {
+          await navigator.share({ title: file.name, url: file.webViewLink })
+          return
+        }
+      } catch {
+        // User cancelled or file-share unsupported; fall back to browser/OS handler below
+      }
+    }
+
+    // 2. Open directly in a new tab so browser/OS launches the default handler (Drive, PDF, Gallery, Media Player)
+    if (file.previewUrl) {
+      window.open(file.previewUrl, '_blank', 'noopener,noreferrer')
+      return
+    }
+    if (file.webViewLink) {
+      window.open(file.webViewLink, '_blank', 'noopener,noreferrer')
+      return
+    }
+
+    // 3. For inline text/notes without a binary URL, open a Blob tab in the browser
+    const content =
+      file.textContent ??
+      (file.noteBody ? file.noteBody.join('\n') : `${file.name}\n\n${file.summary}`)
+    const blob = new Blob([content], { type: file.mimeType || 'text/plain;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener,noreferrer')
   }
 
   return (
@@ -215,12 +262,20 @@ export function FilePreviewModal({
               <span>{ext || file.kind}</span>
               <span>•</span>
               <span>{file.sizeLabel}</span>
-              {ownerAccount && (
+              {ownerAccount && poolMode === 'split' ? (
                 <>
                   <span>•</span>
                   <span className="inline-flex items-center gap-1 font-medium">
                     <GoogleDriveMark size={12} />
                     {ownerAccount.email}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span>•</span>
+                  <span className="inline-flex items-center gap-1 font-medium">
+                    <GoogleDriveMark size={12} />
+                    Unified Bucket
                   </span>
                 </>
               )}
@@ -229,6 +284,15 @@ export function FilePreviewModal({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleOpenWithExternalApp}
+            aria-label="Open file with external app or viewer"
+            className="glass-btn-primary flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-white"
+          >
+            <UiIcon name="external" size={14} />
+            <span>Open</span>
+          </button>
           <button
             type="button"
             onClick={handleDownload}
@@ -245,8 +309,8 @@ export function FilePreviewModal({
               rel="noreferrer"
               className="glass-btn flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium"
             >
-              <UiIcon name="external" size={14} />
-              <span className="hidden sm:inline">Open in Drive</span>
+              <GoogleDriveMark size={13} />
+              <span className="hidden sm:inline">Google Drive</span>
             </a>
           )}
           <button
@@ -596,23 +660,20 @@ export function FilePreviewModal({
                 <div className="mt-2 flex flex-wrap justify-center gap-2">
                   <button
                     type="button"
-                    onClick={handleDownload}
+                    onClick={handleOpenWithExternalApp}
                     className="glass-btn-primary inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold text-white"
+                  >
+                    <UiIcon name="external" size={14} />
+                    Open With App
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownload}
+                    className="glass-btn inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold"
                   >
                     <UiIcon name="download" size={14} />
                     Download File
                   </button>
-                  {file.webViewLink && (
-                    <a
-                      href={file.webViewLink}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="glass-btn inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold"
-                    >
-                      <UiIcon name="external" size={14} />
-                      Open in Google Drive
-                    </a>
-                  )}
                 </div>
               </div>
               <p className="text-xs glass-muted">{file.summary}</p>
@@ -726,50 +787,62 @@ export function FilePreviewModal({
               </div>
             </div>
 
-            {/* Move between Connected Google Drives */}
-            <div className="mt-4">
-              <p className="block text-[11px] font-semibold glass-muted">
-                Stored on Connected Google Drive
-              </p>
-              <div className="mt-2 space-y-1.5">
-                {accounts.map((acc) => {
-                  const active = acc.id === file.accountId
-                  const isPaused = acc.status === 'paused'
-                  return (
-                    <button
-                      key={acc.id}
-                      type="button"
-                      disabled={isPaused && !active}
-                      onClick={() => onMoveAccount(file.id, acc.id)}
-                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition ${
-                        active
-                          ? 'glass-control-active font-semibold'
-                          : 'glass-btn disabled:cursor-not-allowed disabled:opacity-45'
-                      }`}
-                    >
-                      <span className="flex min-w-0 items-center gap-2">
-                        <GoogleDriveMark size={14} />
-                        <span className="truncate">{acc.email}</span>
-                      </span>
-                      <span className="flex shrink-0 items-center gap-1.5 text-[10px] glass-muted">
-                        {isPaused ? (
-                          <span className="glass-warning-badge rounded-full px-1.5 py-0.5 text-[9px] font-semibold">
-                            Paused
-                          </span>
-                        ) : (
-                          <span>{(acc.totalGb - acc.usedGb).toFixed(1)} GB free</span>
-                        )}
-                        {active && (
-                          <span className="glass-accent-text flex h-4 w-4 items-center justify-center rounded-full">
-                            <UiIcon name="check" size={12} />
-                          </span>
-                        )}
-                      </span>
-                    </button>
-                  )
-                })}
+            {/* Storage Bucket Summary (or Per-Drive Move in Split mode) */}
+            {poolMode === 'split' ? (
+              <div className="mt-4">
+                <p className="block text-[11px] font-semibold glass-muted">
+                  Stored on Connected Google Drive
+                </p>
+                <div className="mt-2 space-y-1.5">
+                  {accounts.map((acc) => {
+                    const active = acc.id === file.accountId
+                    const isPaused = acc.status === 'paused'
+                    return (
+                      <button
+                        key={acc.id}
+                        type="button"
+                        disabled={isPaused && !active}
+                        onClick={() => onMoveAccount(file.id, acc.id)}
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition ${
+                          active
+                            ? 'glass-control-active font-semibold'
+                            : 'glass-btn disabled:cursor-not-allowed disabled:opacity-45'
+                        }`}
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <GoogleDriveMark size={14} />
+                          <span className="truncate">{acc.email}</span>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1.5 text-[10px] glass-muted">
+                          {isPaused ? (
+                            <span className="glass-warning-badge rounded-full px-1.5 py-0.5 text-[9px] font-semibold">
+                              Paused
+                            </span>
+                          ) : (
+                            <span>{(acc.totalGb - acc.usedGb).toFixed(1)} GB free</span>
+                          )}
+                          {active && (
+                            <span className="glass-accent-text flex h-4 w-4 items-center justify-center rounded-full">
+                              <UiIcon name="check" size={12} />
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="glass-surface-subtle mt-3 rounded-2xl p-3">
+                <p className="text-[10px] font-semibold uppercase tracking-wider glass-muted">
+                  Storage Bucket
+                </p>
+                <p className="mt-1 flex items-center gap-1.5 text-xs font-semibold">
+                  <GoogleDriveMark size={13} />
+                  <span>Unified Bucket (Auto-pooled)</span>
+                </p>
+              </div>
+            )}
 
             <dl className="mt-5 space-y-2.5 border-t glass-divider pt-4 text-xs">
               <div className="flex justify-between gap-2">
@@ -1034,6 +1107,18 @@ export function ConnectDriveModal({
             {googleOAuthConfigured ? 'Sign in with Google & Connect' : 'Continue to Permissions'}
             <UiIcon name="arrow-right" size={15} />
           </button>
+
+          <p className="mt-4 text-center text-[11px] glass-muted">
+            By connecting, you agree to our{' '}
+            <Link href="/terms-of-service" className="underline hover:text-current">
+              Terms of Service
+            </Link>{' '}
+            and{' '}
+            <Link href="/privacy-policy" className="underline hover:text-current">
+              Privacy Policy
+            </Link>
+            .
+          </p>
         </form>
       ) : (
         <div className="mt-5">
@@ -1319,6 +1404,7 @@ export function ProfileGlassModal({
 
 export function CreateItemModal({
   mode,
+  poolMode,
   accounts,
   folders,
   defaultFolderId,
@@ -1328,6 +1414,7 @@ export function CreateItemModal({
   onUploadFiles,
 }: {
   mode: 'folder' | 'file'
+  poolMode: PoolMode
   accounts: DriveAccount[]
   folders: DriveFolder[]
   defaultFolderId: string | null
@@ -1338,8 +1425,14 @@ export function CreateItemModal({
     kind: FileKind
     folderId: string
     accountId: string
+    newFolderName?: string
   }) => void
-  onUploadFiles: (files: File[], folderId: string, accountId: string) => void
+  onUploadFiles: (
+    files: File[],
+    folderId: string,
+    accountId: string,
+    newFolderName?: string,
+  ) => void
 }) {
   const connectedAccounts = accounts.filter((acc) => acc.status === 'connected')
   const bestAccount = [...connectedAccounts].sort(
@@ -1353,17 +1446,25 @@ export function CreateItemModal({
   const [kind, setKind] = useState<FileKind>('PDF')
   const [accountId, setAccountId] = useState(bestAccount?.id ?? '')
   const [parentId, setParentId] = useState<string>(defaultFolderId ?? '')
-  const [folderId, setFolderId] = useState<string>(
-    defaultFolderId ?? folders[0]?.id ?? 'fld-stuffed',
-  )
+  const [folderId, setFolderId] = useState<string>(defaultFolderId ?? 'unified-root')
+  const [createNewFolderInline, setCreateNewFolderInline] = useState(false)
+  const [newFolderName, setNewFolderName] = useState('')
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const resolvedAccountId = poolMode === 'unified' ? (bestAccount?.id ?? '') : accountId
+  const folderReady = !createNewFolderInline || Boolean(newFolderName.trim())
 
   const canSubmit =
     mode === 'folder'
-      ? Boolean(name.trim() && connectedAccounts.length > 0 && accountId)
+      ? Boolean(name.trim() && connectedAccounts.length > 0 && resolvedAccountId)
       : fileSubMode === 'upload'
-        ? Boolean(selectedFiles.length > 0 && connectedAccounts.length > 0 && accountId)
-        : Boolean(name.trim() && connectedAccounts.length > 0 && accountId)
+        ? Boolean(
+            selectedFiles.length > 0 &&
+            connectedAccounts.length > 0 &&
+            resolvedAccountId &&
+            folderReady,
+          )
+        : Boolean(name.trim() && connectedAccounts.length > 0 && resolvedAccountId && folderReady)
 
   const handleFilesPicked = (list: FileList | null) => {
     if (!list || list.length === 0) return
@@ -1377,10 +1478,15 @@ export function CreateItemModal({
       onCreateFolder({
         name: name.trim(),
         parentId: parentId || null,
-        accountId,
+        accountId: resolvedAccountId,
       })
     } else if (fileSubMode === 'upload') {
-      onUploadFiles(selectedFiles, folderId, accountId)
+      onUploadFiles(
+        selectedFiles,
+        createNewFolderInline ? 'unified-root' : folderId,
+        resolvedAccountId,
+        createNewFolderInline ? newFolderName.trim() : undefined,
+      )
     } else {
       const ext =
         kind === 'PDF'
@@ -1396,8 +1502,9 @@ export function CreateItemModal({
       onCreateFile({
         name: finalName,
         kind,
-        folderId,
-        accountId,
+        folderId: createNewFolderInline ? 'unified-root' : folderId,
+        accountId: resolvedAccountId,
+        newFolderName: createNewFolderInline ? newFolderName.trim() : undefined,
       })
     }
     onClose()
@@ -1543,7 +1650,7 @@ export function CreateItemModal({
                 onChange={(e) => setParentId(e.target.value)}
                 className="glass-input mt-1.5 h-10 w-full rounded-xl px-3 text-xs font-normal outline-none"
               >
-                <option value="">All Drives (Root)</option>
+                <option value="">Unified Bucket (Root)</option>
                 {folders.map((fld) => (
                   <option key={fld.id} value={fld.id}>
                     {fld.name}
@@ -1552,7 +1659,7 @@ export function CreateItemModal({
               </select>
             </label>
           ) : (
-            <div className={fileSubMode === 'upload' ? '' : 'grid grid-cols-2 gap-3'}>
+            <div className="space-y-3">
               {fileSubMode === 'create' && (
                 <label className="block text-xs font-semibold">
                   Content Type
@@ -1569,42 +1676,69 @@ export function CreateItemModal({
                   </select>
                 </label>
               )}
-              <label className="block text-xs font-semibold">
-                Target Folder
-                <select
-                  value={folderId}
-                  onChange={(e) => setFolderId(e.target.value)}
-                  className="glass-input mt-1.5 h-10 w-full rounded-xl px-3 text-xs font-normal outline-none"
-                >
-                  {folders.map((fld) => (
-                    <option key={fld.id} value={fld.id}>
-                      {fld.name}
+
+              <div>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold">Bucket Destination</span>
+                  <button
+                    type="button"
+                    onClick={() => setCreateNewFolderInline((v) => !v)}
+                    className="glass-accent-text text-[11px] font-semibold hover:underline"
+                  >
+                    {createNewFolderInline ? 'Choose existing / bucket' : '+ New Folder'}
+                  </button>
+                </div>
+
+                {createNewFolderInline ? (
+                  <input
+                    value={newFolderName}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                    placeholder="Enter new folder name..."
+                    aria-label="New folder name"
+                    className="glass-input mt-1.5 h-10 w-full rounded-xl px-3.5 text-xs font-normal outline-none"
+                  />
+                ) : (
+                  <select
+                    value={folderId}
+                    onChange={(e) => setFolderId(e.target.value)}
+                    aria-label="Bucket destination"
+                    className="glass-input mt-1.5 h-10 w-full rounded-xl px-3 text-xs font-normal outline-none"
+                  >
+                    <option value="unified-root">
+                      Upload directly to Unified Bucket (No folder)
                     </option>
-                  ))}
-                </select>
-              </label>
+                    {folders.map((fld) => (
+                      <option key={fld.id} value={fld.id}>
+                        Folder: {fld.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
             </div>
           )}
 
-          <label className="block text-xs font-semibold">
-            Destination Google Drive (Smart-selected by free space)
-            <select
-              value={accountId}
-              disabled={connectedAccounts.length === 0}
-              onChange={(e) => setAccountId(e.target.value)}
-              className="glass-input mt-1.5 h-10 w-full rounded-xl px-3 text-xs font-normal outline-none disabled:cursor-not-allowed disabled:opacity-55"
-            >
-              {connectedAccounts.length === 0 ? (
-                <option value="">No active Google Drives</option>
-              ) : (
-                connectedAccounts.map((acc) => (
-                  <option key={acc.id} value={acc.id}>
-                    {acc.email} ({Math.max(0, acc.totalGb - acc.usedGb).toFixed(1)} GB free)
-                  </option>
-                ))
-              )}
-            </select>
-          </label>
+          {poolMode === 'split' && (
+            <label className="block text-xs font-semibold">
+              Destination Google Drive Bucket
+              <select
+                value={accountId}
+                disabled={connectedAccounts.length === 0}
+                onChange={(e) => setAccountId(e.target.value)}
+                className="glass-input mt-1.5 h-10 w-full rounded-xl px-3 text-xs font-normal outline-none disabled:cursor-not-allowed disabled:opacity-55"
+              >
+                {connectedAccounts.length === 0 ? (
+                  <option value="">No active Google Drives</option>
+                ) : (
+                  connectedAccounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.email} ({Math.max(0, acc.totalGb - acc.usedGb).toFixed(1)} GB free)
+                    </option>
+                  ))
+                )}
+              </select>
+            </label>
+          )}
 
           {connectedAccounts.length === 0 && (
             <p className="glass-danger-text text-[11px] font-medium">

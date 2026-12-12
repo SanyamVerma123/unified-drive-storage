@@ -1,11 +1,14 @@
 'use client'
 
+import Link from 'next/link'
 import React, { useState } from 'react'
 import { GLASS_THEMES, type DriveAccount, type GlassThemeId } from './drive-data'
 import { GoogleDriveMark, UiIcon } from './drive-icons'
+import type { PoolMode } from './use-drive-workspace'
 
 export interface UnifiedStorageStripProps {
   accounts: DriveAccount[]
+  poolMode: PoolMode
   onOpenConnect: () => void
   onOpenStorageHub: () => void
 }
@@ -13,7 +16,9 @@ export interface UnifiedStorageStripProps {
 export interface StorageAndSettingsViewProps {
   mode: 'Storage' | 'Settings'
   accounts: DriveAccount[]
+  poolMode: PoolMode
   glassTheme: GlassThemeId
+  onChangePoolMode: (mode: PoolMode) => void
   onSelectTheme: (theme: GlassThemeId) => void
   onOpenConnect: () => void
   onOpenProfile: () => void
@@ -56,6 +61,7 @@ export function computeStorageTotals(accounts: DriveAccount[]) {
  */
 export function UnifiedStorageStrip({
   accounts,
+  poolMode,
   onOpenConnect,
   onOpenStorageHub,
 }: UnifiedStorageStripProps) {
@@ -65,7 +71,9 @@ export function UnifiedStorageStrip({
     <section className="glass-card rounded-[22px] p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2.5">
-          <h2 className="font-serif text-lg sm:text-xl">Combined Storage Collection</h2>
+          <h2 className="font-serif text-lg sm:text-xl">
+            {poolMode === 'unified' ? 'Unified Storage Bucket' : 'Combined Storage Collection'}
+          </h2>
           <span className="glass-pill inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold">
             <span
               className={`h-2 w-2 rounded-full ${
@@ -136,34 +144,44 @@ export function UnifiedStorageStrip({
           <span className="font-medium">{stats.freeGb} GB Free</span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {accounts.map((acc) => {
-            const isPaused = acc.status === 'paused'
-            return (
-              <button
-                key={acc.id}
-                type="button"
-                onClick={onOpenStorageHub}
-                title={isPaused ? `${acc.email} (Paused)` : acc.email}
-                className={`glass-btn inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-medium ${
-                  isPaused ? 'opacity-65' : ''
-                }`}
-              >
-                <GoogleDriveMark size={11} />
-                <span>{acc.email.split('@')[0]}</span>
-                {isPaused ? (
-                  <span className="glass-warning-badge rounded-full px-1.5 py-0.5 text-[9px] font-semibold">
-                    Paused
-                  </span>
-                ) : (
-                  <span className="glass-muted">
-                    {acc.usedGb}/{acc.totalGb}G
-                  </span>
-                )}
-              </button>
-            )
-          })}
-        </div>
+        {poolMode === 'unified' ? (
+          <span className="glass-pill inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-medium">
+            <GoogleDriveMark size={11} />
+            <span>
+              {stats.activeCount} {stats.activeCount === 1 ? 'Drive' : 'Drives'} Combined in 1
+              Bucket
+            </span>
+          </span>
+        ) : (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {accounts.map((acc) => {
+              const isPaused = acc.status === 'paused'
+              return (
+                <button
+                  key={acc.id}
+                  type="button"
+                  onClick={onOpenStorageHub}
+                  title={isPaused ? `${acc.email} (Paused)` : acc.email}
+                  className={`glass-btn inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-medium ${
+                    isPaused ? 'opacity-65' : ''
+                  }`}
+                >
+                  <GoogleDriveMark size={11} />
+                  <span>{acc.email.split('@')[0]}</span>
+                  {isPaused ? (
+                    <span className="glass-warning-badge rounded-full px-1.5 py-0.5 text-[9px] font-semibold">
+                      Paused
+                    </span>
+                  ) : (
+                    <span className="glass-muted">
+                      {acc.usedGb}/{acc.totalGb}G
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        )}
       </div>
     </section>
   )
@@ -175,7 +193,9 @@ export function UnifiedStorageStrip({
 export function StorageAndSettingsView({
   mode,
   accounts,
+  poolMode,
   glassTheme,
+  onChangePoolMode,
   onSelectTheme,
   onOpenConnect,
   onOpenProfile,
@@ -286,28 +306,27 @@ export function StorageAndSettingsView({
             <div className="glass-subpanel flex flex-col justify-between rounded-[22px] p-5">
               <div>
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="font-serif text-xl">Smart Pool Routing</h2>
+                  <h2 className="font-serif text-xl">Unified Bucket Engine</h2>
                   <span className="glass-success-badge rounded-full px-2.5 py-0.5 text-[10px] font-semibold">
                     {stats.activeCount > 0 ? 'Auto-Routing Active' : 'All Drives Paused'}
                   </span>
                 </div>
                 <p className="mt-2 text-xs leading-5 glass-muted">
-                  Each file lives intact in one Google Drive account without splitting bytes, while
-                  Pails indexes every folder together and routes new uploads to the connected Drive
-                  with the most available capacity.
+                  All connected Google Drives combine into a single unified bucket. Every upload is
+                  automatically placed where capacity is available without asking you to pick a
+                  drive. You can view per-drive classification or split into separate buckets
+                  anytime in Workspace Settings.
                 </p>
               </div>
               <div className="glass-surface-subtle mt-4 flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-xs">
-                <span className="font-medium">Next Upload Destination</span>
-                <span className="inline-flex items-center gap-1.5 truncate font-semibold">
-                  {bestRoutingDrive ? (
-                    <>
-                      <GoogleDriveMark size={13} />
-                      <span className="truncate">{bestRoutingDrive.email}</span>
-                    </>
-                  ) : (
-                    <span className="glass-muted">Resume a Drive below</span>
-                  )}
+                <span className="font-medium">Bucket Mode</span>
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  <GoogleDriveMark size={13} />
+                  <span>
+                    {poolMode === 'unified'
+                      ? 'One Unified Bucket'
+                      : `Split (${stats.activeCount} Drives)`}
+                  </span>
                 </span>
               </div>
             </div>
@@ -366,224 +385,263 @@ export function StorageAndSettingsView({
             </div>
           </div>
 
-          {/* Profile & Upload Routing Preferences */}
+          {/* Bucket Mode & Upload Routing Preferences */}
           <div className="glass-card flex flex-col justify-between rounded-[26px] p-5 sm:p-6">
             <div>
               <div className="flex items-center justify-between gap-2">
-                <h2 className="font-serif text-xl">Profile & Upload Routing</h2>
+                <h2 className="font-serif text-xl">Bucket Organization</h2>
                 <span className="glass-success-badge rounded-full px-2.5 py-0.5 text-[10px] font-semibold">
                   {stats.activeCount} / {accounts.length} Active
                 </span>
               </div>
               <p className="mt-1.5 text-xs leading-5 glass-muted">
-                Connected accounts use Google Drive read/write permissions for folder sync, search,
-                and automatic capacity-aware upload placement.
+                Choose whether connected Google Drives act as one combined bucket everywhere or
+                appear divided as individual Drive buckets.
               </p>
 
-              <div className="glass-surface-subtle mt-4 space-y-2 rounded-2xl p-3.5 text-xs">
+              <div className="glass-surface-subtle mt-4 grid grid-cols-2 gap-1.5 rounded-2xl p-1.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => onChangePoolMode('unified')}
+                  aria-pressed={poolMode === 'unified'}
+                  className={`rounded-xl px-3 py-2 text-left transition ${
+                    poolMode === 'unified' ? 'glass-control-active font-semibold' : 'glass-muted'
+                  }`}
+                >
+                  <span className="block text-[11px]">One Big Bucket</span>
+                  <span className="block text-[10px] opacity-75">Auto-combine all Drives</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangePoolMode('split')}
+                  aria-pressed={poolMode === 'split'}
+                  className={`rounded-xl px-3 py-2 text-left transition ${
+                    poolMode === 'split' ? 'glass-control-active font-semibold' : 'glass-muted'
+                  }`}
+                >
+                  <span className="block text-[11px]">Split Small Buckets</span>
+                  <span className="block text-[10px] opacity-75">Manage per Google Drive</span>
+                </button>
+              </div>
+
+              <div className="glass-surface-subtle mt-3 space-y-1.5 rounded-2xl p-3 text-xs">
                 <div className="flex items-center justify-between">
-                  <span className="glass-muted">Default upload target</span>
-                  <span className="font-semibold">
-                    {bestRoutingDrive ? bestRoutingDrive.label : 'No active Drive'}
-                  </span>
+                  <span className="glass-muted">Total pooled headroom</span>
+                  <span className="font-semibold">{stats.freeGb} GB available</span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="glass-muted">Pooled free headroom</span>
-                  <span className="font-semibold">{stats.freeGb} GB available</span>
+                  <span className="glass-muted">Auto-routing target</span>
+                  <span className="truncate font-semibold">
+                    {bestRoutingDrive ? bestRoutingDrive.email : 'No active Drive'}
+                  </span>
                 </div>
               </div>
             </div>
 
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={onOpenProfile}
-                className="glass-btn inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold"
-              >
-                <UiIcon name="user" size={14} />
-                <span>Manage Profile & Avatar</span>
-              </button>
-              <button
-                type="button"
-                onClick={onOpenConnect}
-                className="glass-btn inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold"
-              >
-                <UiIcon name="plus" size={14} />
-                <span>Link Account</span>
-              </button>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={onOpenProfile}
+                  className="glass-btn inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold"
+                >
+                  <UiIcon name="user" size={14} />
+                  <span>Profile</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenConnect}
+                  className="glass-btn inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold"
+                >
+                  <UiIcon name="plus" size={14} />
+                  <span>Link Account</span>
+                </button>
+              </div>
+              <div className="flex items-center gap-3 text-[11px] glass-muted">
+                <Link href="/privacy-policy" className="hover:underline">
+                  Privacy
+                </Link>
+                <Link href="/terms-of-service" className="hover:underline">
+                  Terms
+                </Link>
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* Individual Connected Google Drive Cards */}
-      <div className="mt-6">
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="font-serif text-xl">
-            {mode === 'Storage' ? 'Per-Drive Health & Usage' : 'Connected Google Accounts'}
-          </h2>
-          <span className="text-xs glass-muted">
-            {accounts.length} linked account{accounts.length === 1 ? '' : 's'}
-          </span>
-        </div>
+      {/* Per-Drive Classification (Shown in Settings, or in Storage only when Split mode is enabled) */}
+      {(mode === 'Settings' || poolMode === 'split') && (
+        <div className="mt-6">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="font-serif text-xl">
+              {mode === 'Settings'
+                ? 'Per-Drive Classification & Accounts'
+                : 'Per-Drive Health & Usage'}
+            </h2>
+            <span className="text-xs glass-muted">
+              {accounts.length} linked account{accounts.length === 1 ? '' : 's'}
+            </span>
+          </div>
 
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {accounts.map((acc) => {
-            const pct = Math.min(100, Math.round((acc.usedGb / acc.totalGb) * 100))
-            const free = Math.max(0, acc.totalGb - acc.usedGb).toFixed(1)
-            const isPaused = acc.status === 'paused'
-            const isConfirmingRemove = confirmRemoveId === acc.id
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {accounts.map((acc) => {
+              const pct = Math.min(100, Math.round((acc.usedGb / acc.totalGb) * 100))
+              const free = Math.max(0, acc.totalGb - acc.usedGb).toFixed(1)
+              const isPaused = acc.status === 'paused'
+              const isConfirmingRemove = confirmRemoveId === acc.id
 
-            return (
-              <div
-                key={acc.id}
-                className={`glass-card flex flex-col justify-between rounded-[24px] p-5 transition ${
-                  isPaused ? 'opacity-75' : ''
-                }`}
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div className="glass-icon-tile flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl">
-                        <GoogleDriveMark size={22} />
+              return (
+                <div
+                  key={acc.id}
+                  className={`glass-card flex flex-col justify-between rounded-[24px] p-5 transition ${
+                    isPaused ? 'opacity-75' : ''
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div className="glass-icon-tile flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl">
+                          <GoogleDriveMark size={22} />
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="truncate text-sm font-semibold">{acc.label}</h3>
+                          <p className="truncate text-xs glass-muted">{acc.email}</p>
+                        </div>
                       </div>
-                      <div className="min-w-0">
-                        <h3 className="truncate text-sm font-semibold">{acc.label}</h3>
-                        <p className="truncate text-xs glass-muted">{acc.email}</p>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {acc.isLiveOAuth && (
+                          <span className="glass-success-badge rounded-full px-2 py-0.5 text-[10px] font-semibold">
+                            Live
+                          </span>
+                        )}
+                        {isPaused && (
+                          <span className="glass-warning-badge rounded-full px-2.5 py-0.5 text-[10px] font-semibold">
+                            Paused
+                          </span>
+                        )}
+                        {acc.isPrimary && (
+                          <span className="glass-pill glass-accent-text rounded-full px-2.5 py-0.5 text-[10px] font-semibold">
+                            Primary
+                          </span>
+                        )}
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      {acc.isLiveOAuth && (
-                        <span className="glass-success-badge rounded-full px-2 py-0.5 text-[10px] font-semibold">
-                          Live
+
+                    <div className="mt-4 flex items-baseline justify-between text-xs">
+                      <span className="font-semibold">
+                        {acc.usedGb} GB / {acc.totalGb} GB
+                      </span>
+                      <span className="glass-muted">
+                        {free} GB free · {acc.lastSynced}
+                      </span>
+                    </div>
+                    <div className="glass-track mt-2 h-2.5 w-full rounded-full">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-[#ea580c] to-[#f59e0b] transition-all"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {acc.scopes.map((sc) => (
+                        <span
+                          key={sc}
+                          className="glass-surface-subtle rounded-full px-2.5 py-0.5 text-[10px] glass-muted"
+                        >
+                          {sc}
                         </span>
-                      )}
-                      {isPaused && (
-                        <span className="glass-warning-badge rounded-full px-2.5 py-0.5 text-[10px] font-semibold">
-                          Paused
-                        </span>
-                      )}
-                      {acc.isPrimary && (
-                        <span className="glass-pill glass-accent-text rounded-full px-2.5 py-0.5 text-[10px] font-semibold">
-                          Primary
-                        </span>
-                      )}
+                      ))}
                     </div>
                   </div>
 
-                  <div className="mt-4 flex items-baseline justify-between text-xs">
-                    <span className="font-semibold">
-                      {acc.usedGb} GB / {acc.totalGb} GB
-                    </span>
-                    <span className="glass-muted">
-                      {free} GB free · {acc.lastSynced}
-                    </span>
-                  </div>
-                  <div className="glass-track mt-2 h-2.5 w-full rounded-full">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-[#ea580c] to-[#f59e0b] transition-all"
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    {acc.scopes.map((sc) => (
-                      <span
-                        key={sc}
-                        className="glass-surface-subtle rounded-full px-2.5 py-0.5 text-[10px] glass-muted"
-                      >
-                        {sc}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="mt-5 border-t glass-divider pt-3.5 text-xs">
-                  {isConfirmingRemove ? (
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[11px] font-medium glass-danger-text">
-                        Disconnect this Drive?
-                      </span>
-                      <div className="flex items-center gap-1.5">
+                  <div className="mt-5 border-t glass-divider pt-3.5 text-xs">
+                    {isConfirmingRemove ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium glass-danger-text">
+                          Disconnect this Drive?
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRemoveId(null)}
+                            className="glass-btn rounded-full px-3 py-1.5 text-[11px] font-medium"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmRemoveId(null)
+                              onRemoveAccount(acc.id)
+                            }}
+                            className="rounded-full bg-rose-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-rose-700"
+                          >
+                            Confirm remove
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <button
                           type="button"
-                          onClick={() => setConfirmRemoveId(null)}
+                          onClick={() => onOpenFolderByAccount(acc.id)}
                           className="glass-btn rounded-full px-3 py-1.5 text-[11px] font-medium"
                         >
-                          Cancel
+                          Browse Files
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setConfirmRemoveId(null)
-                            onRemoveAccount(acc.id)
-                          }}
-                          className="rounded-full bg-rose-600 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-rose-700"
-                        >
-                          Confirm remove
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onOpenFolderByAccount(acc.id)}
-                        className="glass-btn rounded-full px-3 py-1.5 text-[11px] font-medium"
-                      >
-                        Browse Files
-                      </button>
-                      <div className="flex items-center gap-1.5">
-                        {!acc.isPrimary && acc.status === 'connected' && (
+                        <div className="flex items-center gap-1.5">
+                          {!acc.isPrimary && acc.status === 'connected' && (
+                            <button
+                              type="button"
+                              onClick={() => onSetPrimaryAccount(acc.id)}
+                              className="glass-btn rounded-full px-2.5 py-1.5 text-[11px]"
+                            >
+                              Set Primary
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={() => onSetPrimaryAccount(acc.id)}
+                            onClick={() => onToggleAccountStatus(acc.id)}
                             className="glass-btn rounded-full px-2.5 py-1.5 text-[11px]"
                           >
-                            Set Primary
+                            {acc.status === 'connected' ? 'Pause' : 'Resume'}
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => onToggleAccountStatus(acc.id)}
-                          className="glass-btn rounded-full px-2.5 py-1.5 text-[11px]"
-                        >
-                          {acc.status === 'connected' ? 'Pause' : 'Resume'}
-                        </button>
-                        {accounts.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmRemoveId(acc.id)}
-                            aria-label={`Remove ${acc.email}`}
-                            className="glass-btn glass-danger-text flex h-7 w-7 items-center justify-center rounded-full"
-                          >
-                            <UiIcon name="trash" size={13} />
-                          </button>
-                        )}
+                          {accounts.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmRemoveId(acc.id)}
+                              aria-label={`Remove ${acc.email}`}
+                              className="glass-btn glass-danger-text flex h-7 w-7 items-center justify-center rounded-full"
+                            >
+                              <UiIcon name="trash" size={13} />
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
-              </div>
-            )
-          })}
+              )
+            })}
 
-          {/* Add New Google Drive Card */}
-          <button
-            type="button"
-            onClick={onOpenConnect}
-            className="glass-subpanel flex min-h-[210px] flex-col items-center justify-center rounded-[24px] border-2 border-dashed glass-divider p-6 text-center transition hover:scale-[1.01]"
-          >
-            <span className="glass-btn flex h-12 w-12 items-center justify-center rounded-2xl">
-              <UiIcon name="plus" size={22} />
-            </span>
-            <p className="mt-3 font-serif text-xl">Add another Google Drive</p>
-            <p className="mt-1 max-w-[230px] text-xs glass-muted">
-              Sign in with another Gmail ID to expand your combined storage pool.
-            </p>
-          </button>
+            {/* Add New Google Drive Card */}
+            <button
+              type="button"
+              onClick={onOpenConnect}
+              className="glass-subpanel flex min-h-[210px] flex-col items-center justify-center rounded-[24px] border-2 border-dashed glass-divider p-6 text-center transition hover:scale-[1.01]"
+            >
+              <span className="glass-btn flex h-12 w-12 items-center justify-center rounded-2xl">
+                <UiIcon name="plus" size={22} />
+              </span>
+              <p className="mt-3 font-serif text-xl">Add another Google Drive</p>
+              <p className="mt-1 max-w-[230px] text-xs glass-muted">
+                Sign in with another Gmail ID to expand your combined storage pool.
+              </p>
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   )
 }

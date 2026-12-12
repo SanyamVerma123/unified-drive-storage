@@ -109,6 +109,7 @@ export default function HomePage() {
             <LibraryHomeView
               firstName={ws.firstName}
               accounts={ws.accounts}
+              poolMode={ws.poolMode}
               heroFolders={ws.heroFolders}
               sharedFolders={ws.sharedFolders}
               searchedFolders={ws.searchedFolders}
@@ -148,6 +149,7 @@ export default function HomePage() {
           {ws.activeTab === 'Folders' && (
             <FolderExplorer
               accounts={ws.accounts}
+              poolMode={ws.poolMode}
               folders={ws.folders}
               files={ws.files}
               currentFolderId={ws.currentFolderId}
@@ -169,7 +171,9 @@ export default function HomePage() {
             <StorageAndSettingsView
               mode={ws.activeTab}
               accounts={ws.accounts}
+              poolMode={ws.poolMode}
               glassTheme={ws.glassTheme}
+              onChangePoolMode={ws.handleChangePoolMode}
               onSelectTheme={ws.setGlassTheme}
               onOpenConnect={() => ws.setConnectModalOpen(true)}
               onOpenProfile={ws.handleOpenProfileModal}
@@ -214,6 +218,7 @@ export default function HomePage() {
         <FilePreviewModal
           file={ws.previewFile}
           accounts={ws.accounts}
+          poolMode={ws.poolMode}
           folderPath={ws.previewFolderPath}
           onClose={() => ws.setPreviewFileId(null)}
           onToggleStar={ws.handleToggleStarFile}
@@ -250,6 +255,7 @@ export default function HomePage() {
       {ws.createModalMode && (
         <CreateItemModal
           mode={ws.createModalMode}
+          poolMode={ws.poolMode}
           accounts={ws.accounts}
           folders={ws.folders}
           defaultFolderId={ws.currentFolderId}

@@ -11,9 +11,11 @@ import {
   type DriveFolder,
 } from './drive-data'
 import { FilePocketThumb, FolderPocketThumb, GoogleDriveMark, UiIcon } from './drive-icons'
+import type { PoolMode } from './use-drive-workspace'
 
 export interface FolderExplorerProps {
   accounts: DriveAccount[]
+  poolMode: PoolMode
   folders: DriveFolder[]
   files: DriveFile[]
   currentFolderId: string | null
@@ -53,6 +55,7 @@ function AvatarStack({ initials }: { initials: string[] }) {
 
 export function FolderExplorer({
   accounts,
+  poolMode,
   folders,
   files,
   currentFolderId,
@@ -102,12 +105,15 @@ export function FolderExplorer({
     })
   }, [folders, currentFolderId, accountFilter, normalizedQuery])
 
-  // Visible files inside the opened folder, or across matching folders when searching from root
+  // Visible files inside the opened folder, root-level bucket files, or matching files when searching
   const visibleFiles = useMemo(() => {
-    if (!currentFolderId && !isSearching) return []
     return files.filter((file) => {
-      const matchesScope = currentFolderId ? file.folderId === currentFolderId : true
-      const matchesAccount = accountFilter === 'all' || file.accountId === accountFilter
+      const isRootFile = file.folderId === 'unified-root' || file.folderId.startsWith('root-')
+      const matchesScope = currentFolderId
+        ? file.folderId === currentFolderId
+        : isSearching || isRootFile
+      const matchesAccount =
+        poolMode === 'unified' || accountFilter === 'all' || file.accountId === accountFilter
       if (!matchesScope || !matchesAccount) return false
       if (!normalizedQuery) return true
       return (
@@ -116,7 +122,7 @@ export function FolderExplorer({
         file.summary.toLowerCase().includes(normalizedQuery)
       )
     })
-  }, [files, currentFolderId, accountFilter, normalizedQuery, isSearching])
+  }, [files, currentFolderId, accountFilter, poolMode, normalizedQuery, isSearching])
 
   const currentFolder = folders.find((f) => f.id === currentFolderId) ?? null
   const rootFolders = useMemo(() => folders.filter((f) => f.parentId === null), [folders])
@@ -222,7 +228,7 @@ export function FolderExplorer({
               }`}
             >
               <GoogleDriveMark size={14} />
-              <span>All Drives</span>
+              <span>{poolMode === 'unified' ? 'Unified Bucket' : 'All Drives'}</span>
             </button>
             {breadcrumbs.map((crumb, idx) => {
               const isLast = idx === breadcrumbs.length - 1
@@ -244,12 +250,18 @@ export function FolderExplorer({
             })}
           </div>
           <h1 className="mt-3 font-serif text-2xl tracking-tight sm:text-[32px]">
-            {currentFolder ? currentFolder.name : 'All Drive Folders'}
+            {currentFolder
+              ? currentFolder.name
+              : poolMode === 'unified'
+                ? 'Unified Storage Bucket'
+                : 'All Drive Folders'}
           </h1>
           <p className="mt-0.5 text-xs glass-muted">
             {currentFolder
-              ? 'Open a subfolder to drill deeper, or select any file to preview and inspect Drive details.'
-              : 'Browse unified folders across your connected Google Drive accounts.'}
+              ? 'Open a subfolder to drill deeper, or select any file to preview or open externally.'
+              : poolMode === 'unified'
+                ? 'All connected Google Drives combined into one seamless bucket.'
+                : 'Browse folders across your divided Google Drive buckets.'}
           </p>
         </div>
 
@@ -273,37 +285,47 @@ export function FolderExplorer({
         </div>
       </div>
 
-      {/* Account Filter Pills + Layout Switcher */}
+      {/* Account Filter Pills (only shown in Split mode) + Layout Switcher */}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 border-b glass-divider pb-4">
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-          <button
-            type="button"
-            onClick={() => onSelectAccountFilter('all')}
-            className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
-              accountFilter === 'all' ? 'glass-btn-primary text-white' : 'glass-btn'
-            }`}
-          >
-            All Connected ({accounts.length})
-          </button>
-          {accounts.map((acc) => (
+        {poolMode === 'split' ? (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
             <button
-              key={acc.id}
               type="button"
-              onClick={() => onSelectAccountFilter(acc.id)}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${
-                accountFilter === acc.id ? 'glass-btn-primary text-white' : 'glass-btn'
+              onClick={() => onSelectAccountFilter('all')}
+              className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
+                accountFilter === 'all' ? 'glass-btn-primary text-white' : 'glass-btn'
               }`}
             >
-              <GoogleDriveMark size={12} />
-              <span>{acc.email.split('@')[0]}</span>
-              {acc.status === 'paused' && (
-                <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-semibold">
-                  Paused
-                </span>
-              )}
+              All Connected ({accounts.length})
             </button>
-          ))}
-        </div>
+            {accounts.map((acc) => (
+              <button
+                key={acc.id}
+                type="button"
+                onClick={() => onSelectAccountFilter(acc.id)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${
+                  accountFilter === acc.id ? 'glass-btn-primary text-white' : 'glass-btn'
+                }`}
+              >
+                <GoogleDriveMark size={12} />
+                <span>{acc.email.split('@')[0]}</span>
+                {acc.status === 'paused' && (
+                  <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-semibold">
+                    Paused
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="glass-pill inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-medium">
+            <GoogleDriveMark size={13} />
+            <span>
+              1 Unified Bucket · {accounts.filter((a) => a.status === 'connected').length} Connected
+              Drive{accounts.filter((a) => a.status === 'connected').length === 1 ? '' : 's'}
+            </span>
+          </div>
+        )}
 
         <div
           role="group"
@@ -480,7 +502,7 @@ export function FolderExplorer({
                               <span>
                                 {totalItems} {totalItems === 1 ? 'Item' : 'Items'}
                               </span>
-                              {ownerDrive && (
+                              {poolMode === 'split' && ownerDrive && (
                                 <span className="inline-flex items-center gap-1 truncate">
                                   <GoogleDriveMark size={11} />
                                   {ownerDrive.email.split('@')[0]}
@@ -590,15 +612,19 @@ export function FolderExplorer({
             </section>
           )}
 
-          {/* Files inside the selected folder OR matching files from root search */}
-          {(currentFolder || (isSearching && visibleFiles.length > 0)) && (
+          {/* Files inside the selected folder OR root bucket files OR matching search files */}
+          {(currentFolder || visibleFiles.length > 0 || isSearching) && (
             <section>
               <div className="mb-3 flex items-center justify-between">
                 <h2 className="font-serif text-xl">
-                  {currentFolder ? `Files in ${currentFolder.name}` : 'Matching Files'}
+                  {currentFolder
+                    ? `Files in ${currentFolder.name}`
+                    : isSearching
+                      ? 'Matching Files'
+                      : 'Bucket Files'}
                 </h2>
                 <span className="text-[11px] glass-muted">
-                  Click any file to open Drive preview
+                  Click any file to open viewer or launch external app
                 </span>
               </div>
 
@@ -669,7 +695,9 @@ export function FolderExplorer({
                             </p>
                             <p className="mt-1 inline-flex items-center gap-1 truncate text-[10px] glass-muted">
                               <GoogleDriveMark size={10} />
-                              {acc ? acc.email.split('@')[0] : 'Drive'} · {file.uploadedAgo}
+                              {poolMode === 'unified'
+                                ? `Unified Bucket · ${file.uploadedAgo}`
+                                : `${acc ? acc.email.split('@')[0] : 'Drive'} · ${file.uploadedAgo}`}
                             </p>
                           </div>
                         </button>
