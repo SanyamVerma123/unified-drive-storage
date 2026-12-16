@@ -37,6 +37,24 @@ export function isGoogleOAuthConfigured(): boolean {
   return Boolean(process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim())
 }
 
+export function getPublicAppOrigin(request: NextRequest): string {
+  const explicitSite = process.env.NEXT_PUBLIC_SITE_URL?.trim()
+  if (explicitSite) return explicitSite.replace(/\/$/, '')
+
+  const prodHost = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim()
+  if (prodHost) {
+    return prodHost.startsWith('http') ? prodHost.replace(/\/$/, '') : `https://${prodHost}`
+  }
+
+  const forwardedHost = request.headers.get('x-forwarded-host')
+  const forwardedProto = request.headers.get('x-forwarded-proto') || 'https'
+  if (forwardedHost && !forwardedHost.includes('localhost')) {
+    return `${forwardedProto}://${forwardedHost}`
+  }
+
+  return request.nextUrl.origin
+}
+
 export function getGoogleRedirectUri(request: NextRequest): string {
   const explicit = process.env.GOOGLE_OAUTH_REDIRECT_URI?.trim()
   if (explicit) return explicit
@@ -214,26 +232,119 @@ export async function resolveShareAccessToken(grant: ShareGrantPayload): Promise
   return grant.at ?? null
 }
 
+export interface MobileAuthHandoffPayload {
+  v: 1
+  account: StoredGoogleAccount
+  exp: number
+}
+
+export function createMobileAuthHandoffToken(account: StoredGoogleAccount): string {
+  const payload: MobileAuthHandoffPayload = {
+    v: 1,
+    account,
+    exp: Date.now() + 10 * 60 * 1000,
+  }
+  return encryptPayload(JSON.stringify(payload))
+}
+
+export function parseMobileAuthHandoffToken(token: string): StoredGoogleAccount | null {
+  const decoded = decryptPayload(token)
+  if (!decoded) return null
+  try {
+    const parsed = JSON.parse(decoded) as MobileAuthHandoffPayload
+    if (parsed.v !== 1 || !parsed.account?.email || Date.now() > parsed.exp) return null
+    return parsed.account
+  } catch {
+    return null
+  }
+}
+
+export interface ExternalOpenGrant {
+  v: 1
+  fileId: string
+  mimeType: string
+  name: string
+  rt?: string
+  at?: string
+  exp: number
+}
+
+export function createExternalOpenToken(
+  payload: Omit<ExternalOpenGrant, 'v' | 'exp'>,
+  ttlMinutes = 15,
+): string {
+  const full: ExternalOpenGrant = {
+    v: 1,
+    ...payload,
+    exp: Date.now() + ttlMinutes * 60 * 1000,
+  }
+  return encryptPayload(JSON.stringify(full))
+}
+
+export function parseExternalOpenToken(token: string): ExternalOpenGrant | null {
+  const decoded = decryptPayload(token)
+  if (!decoded) return null
+  try {
+    const parsed = JSON.parse(decoded) as ExternalOpenGrant
+    if (parsed.v !== 1 || !parsed.fileId || Date.now() > parsed.exp) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+export async function verifyItemInsideSharedTree(
+  accessToken: string,
+  rootFolderId: string,
+  targetId: string,
+): Promise<{ ok: boolean; item: GoogleRawDriveItem | null }> {
+  if (targetId === rootFolderId) {
+    const rootItem = await fetchSingleDriveItem(accessToken, rootFolderId)
+    return { ok: true, item: rootItem }
+  }
+  const targetItem = await fetchSingleDriveItem(accessToken, targetId)
+  let cursor: GoogleRawDriveItem | null = targetItem
+  for (let depth = 0; depth < 10 && cursor; depth += 1) {
+    const parentId = cursor.parents?.[0]
+    if (!parentId) break
+    if (parentId === rootFolderId) {
+      return { ok: true, item: targetItem }
+    }
+    cursor = await fetchSingleDriveItem(accessToken, parentId)
+  }
+  return { ok: false, item: null }
+}
+
 export async function fetchScopedFolderChildren(
   accessToken: string,
   folderId: string,
 ): Promise<GoogleRawDriveItem[]> {
-  const url = new URL('https://www.googleapis.com/drive/v3/files')
-  url.searchParams.set('pageSize', '100')
-  url.searchParams.set(
-    'fields',
-    'files(id,name,mimeType,size,modifiedTime,starred,shared,parents,owners(displayName))',
-  )
-  url.searchParams.set('q', `'${folderId.replace(/'/g, "\\'")}' in parents and trashed = false`)
-  url.searchParams.set('orderBy', 'folder,modifiedTime desc')
+  const collected: GoogleRawDriveItem[] = []
+  let pageToken: string | undefined
 
-  const res = await fetch(url.toString(), {
-    headers: { Authorization: `Bearer ${accessToken}` },
-    cache: 'no-store',
-  })
-  if (!res.ok) return []
-  const json = (await res.json()) as { files?: GoogleRawDriveItem[] }
-  return json.files ?? []
+  for (let page = 0; page < 3; page += 1) {
+    const url = new URL('https://www.googleapis.com/drive/v3/files')
+    url.searchParams.set('pageSize', '100')
+    url.searchParams.set(
+      'fields',
+      'nextPageToken,files(id,name,mimeType,size,modifiedTime,starred,shared,thumbnailLink,webViewLink,parents,owners(displayName))',
+    )
+    url.searchParams.set('q', `'${folderId.replace(/'/g, "\\'")}' in parents and trashed = false`)
+    url.searchParams.set('orderBy', 'folder,modifiedTime desc')
+    if (pageToken) url.searchParams.set('pageToken', pageToken)
+
+    const res = await fetch(url.toString(), {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: 'no-store',
+    })
+    if (!res.ok) break
+    const json = (await res.json()) as { files?: GoogleRawDriveItem[]; nextPageToken?: string }
+    if (json.files) collected.push(...json.files)
+    if (!json.nextPageToken) break
+    pageToken = json.nextPageToken
+  }
+
+  return collected
 }
 
 export async function fetchSingleDriveItem(
@@ -243,7 +354,7 @@ export async function fetchSingleDriveItem(
   const url = new URL(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`)
   url.searchParams.set(
     'fields',
-    'id,name,mimeType,size,modifiedTime,starred,shared,parents,owners(displayName)',
+    'id,name,mimeType,size,modifiedTime,starred,shared,thumbnailLink,webViewLink,parents,owners(displayName)',
   )
   const res = await fetch(url.toString(), {
     headers: { Authorization: `Bearer ${accessToken}` },
@@ -251,6 +362,36 @@ export async function fetchSingleDriveItem(
   })
   if (!res.ok) return null
   return (await res.json()) as GoogleRawDriveItem
+}
+
+export async function fetchDriveThumbnail(
+  accessToken: string,
+  fileId: string,
+): Promise<{ body: ReadableStream<Uint8Array> | null; contentType: string } | null> {
+  const meta = await fetchSingleDriveItem(accessToken, fileId)
+  if (!meta?.thumbnailLink) return null
+  const sizedUrl = meta.thumbnailLink.replace(/=s\d+$/, '=s640')
+
+  const authTry = await fetch(sizedUrl, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    cache: 'no-store',
+  })
+  if (authTry.ok && authTry.body) {
+    return {
+      body: authTry.body,
+      contentType: authTry.headers.get('content-type') || 'image/jpeg',
+    }
+  }
+
+  const publicTry = await fetch(sizedUrl, { cache: 'no-store' })
+  if (publicTry.ok && publicTry.body) {
+    return {
+      body: publicTry.body,
+      contentType: publicTry.headers.get('content-type') || 'image/jpeg',
+    }
+  }
+
+  return null
 }
 
 export async function fetchGoogleDriveAbout(accessToken: string): Promise<{

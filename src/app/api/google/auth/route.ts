@@ -21,6 +21,7 @@ export async function GET(request: NextRequest) {
   const state = crypto.randomBytes(24).toString('base64url')
   const loginHint = request.nextUrl.searchParams.get('email')?.trim()
   const label = request.nextUrl.searchParams.get('label')?.trim() || ''
+  const mobile = request.nextUrl.searchParams.get('mobile') === '1'
 
   const redirectUri = getGoogleRedirectUri(request)
   const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth')
@@ -36,7 +37,7 @@ export async function GET(request: NextRequest) {
   }
 
   const response = NextResponse.redirect(authUrl.toString())
-  response.cookies.set(GOOGLE_OAUTH_STATE_COOKIE, JSON.stringify({ state, label }), {
+  response.cookies.set(GOOGLE_OAUTH_STATE_COOKIE, JSON.stringify({ state, label, mobile }), {
     httpOnly: true,
     sameSite: 'lax',
     secure: process.env.NODE_ENV === 'production',

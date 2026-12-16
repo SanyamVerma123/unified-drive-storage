@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
-  fetchSingleDriveItem,
+  fetchDriveThumbnail,
   parseShareToken,
   resolveShareAccessToken,
-  type GoogleRawDriveItem,
+  verifyItemInsideSharedTree,
 } from '@/lib/google-drive'
 
 const GOOGLE_EXPORT_MAP: Record<string, { mimeType: string; ext: string }> = {
@@ -19,6 +19,7 @@ export async function GET(request: NextRequest) {
   const mimeType = request.nextUrl.searchParams.get('mimeType') || 'application/octet-stream'
   const fileName = request.nextUrl.searchParams.get('name') || 'shared-file'
   const download = request.nextUrl.searchParams.get('download') === '1'
+  const thumb = request.nextUrl.searchParams.get('thumb') === '1'
 
   if (!token || !fileId) {
     return NextResponse.json({ error: 'Missing token or fileId' }, { status: 400 })
@@ -40,19 +41,25 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Access denied' }, { status: 403 })
     }
   } else {
-    let cursor: GoogleRawDriveItem | null = await fetchSingleDriveItem(accessToken, fileId)
-    let isInsideTree = false
-    for (let depth = 0; depth < 8 && cursor; depth += 1) {
-      const parentId = cursor.parents?.[0]
-      if (!parentId) break
-      if (parentId === grant.itemId) {
-        isInsideTree = true
-        break
-      }
-      cursor = await fetchSingleDriveItem(accessToken, parentId)
-    }
-    if (!isInsideTree) {
+    const check = await verifyItemInsideSharedTree(accessToken, grant.itemId, fileId)
+    if (!check.ok) {
       return NextResponse.json({ error: 'Access restricted to shared folder' }, { status: 403 })
+    }
+  }
+
+  if (thumb) {
+    const thumbnail = await fetchDriveThumbnail(accessToken, fileId)
+    if (thumbnail?.body) {
+      return new NextResponse(thumbnail.body, {
+        status: 200,
+        headers: {
+          'Content-Type': thumbnail.contentType,
+          'Cache-Control': 'private, max-age=300',
+        },
+      })
+    }
+    if (!mimeType.startsWith('image/')) {
+      return NextResponse.json({ error: 'No thumbnail available' }, { status: 404 })
     }
   }
 

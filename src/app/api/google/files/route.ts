@@ -136,7 +136,10 @@ export async function GET() {
           summary: `Synced live from ${fresh.email} (${item.mimeType})`,
           previewUrl: contentProxyUrl,
           webViewLink: item.webViewLink,
-          thumbnailUrl: item.thumbnailLink,
+          thumbnailUrl:
+            item.thumbnailLink || kind === 'Photos' || kind === 'Video' || kind === 'PDF'
+              ? `${contentProxyUrl}&thumb=1`
+              : undefined,
           isLiveGoogleItem: true,
         })
       })

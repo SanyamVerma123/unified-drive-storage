@@ -266,6 +266,16 @@ export function FolderExplorer({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {currentFolder && (!currentFolder.isLiveGoogleItem || currentFolder.externalId) && (
+            <button
+              type="button"
+              onClick={() => onShareFolder(currentFolder)}
+              className="glass-btn flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold"
+            >
+              <UiIcon name="shared" size={14} />
+              <span>Share Folder URL</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onRequestNewFolder}
@@ -573,6 +583,7 @@ export function FolderExplorer({
                           <th className="px-3 py-3">Items</th>
                           <th className="px-3 py-3">Updated</th>
                           <th className="px-3 py-3">Members</th>
+                          <th className="px-3 py-3 text-right">Share</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[var(--glass-divider)]">
@@ -611,6 +622,22 @@ export function FolderExplorer({
                               </td>
                               <td className="px-3 py-2.5">
                                 <AvatarStack initials={fld.collaborators} />
+                              </td>
+                              <td className="px-3 py-2.5 text-right">
+                                {(!fld.isLiveGoogleItem || fld.externalId) && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      onShareFolder(fld)
+                                    }}
+                                    aria-label={`Share folder ${fld.name}`}
+                                    className="glass-btn inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-medium"
+                                  >
+                                    <UiIcon name="shared" size={11} />
+                                    <span>Share URL</span>
+                                  </button>
+                                )}
                               </td>
                             </tr>
                           )

@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
+  createMobileAuthHandoffToken,
   fetchGoogleDriveAbout,
   getGoogleRedirectUri,
+  getPublicAppOrigin,
   GOOGLE_OAUTH_STATE_COOKIE,
   isGoogleOAuthConfigured,
   pickAccountColor,
@@ -11,7 +13,7 @@ import {
 } from '@/lib/google-drive'
 
 export async function GET(request: NextRequest) {
-  const origin = request.nextUrl.origin
+  const origin = getPublicAppOrigin(request)
   const errorParam = request.nextUrl.searchParams.get('error')
   if (errorParam) {
     return NextResponse.redirect(`${origin}/?oauth_error=${encodeURIComponent(errorParam)}`)
@@ -30,12 +32,18 @@ export async function GET(request: NextRequest) {
   }
 
   let customLabel = ''
+  let isMobileFlow = false
   try {
-    const parsed = JSON.parse(rawStateCookie) as { state?: string; label?: string }
+    const parsed = JSON.parse(rawStateCookie) as {
+      state?: string
+      label?: string
+      mobile?: boolean
+    }
     if (parsed.state !== state) {
       return NextResponse.redirect(`${origin}/?oauth_error=state_mismatch`)
     }
     customLabel = parsed.label || ''
+    isMobileFlow = Boolean(parsed.mobile)
   } catch {
     return NextResponse.redirect(`${origin}/?oauth_error=invalid_state`)
   }
@@ -94,6 +102,16 @@ export async function GET(request: NextRequest) {
     existingIndex >= 0
       ? existing.map((a, i) => (i === existingIndex ? accountRecord : a))
       : [...existing, accountRecord]
+
+  if (isMobileFlow) {
+    const handoff = createMobileAuthHandoffToken(accountRecord)
+    const response = NextResponse.redirect(
+      `${origin}/mobile-auth?handoff=${encodeURIComponent(handoff)}&email=${encodeURIComponent(accountRecord.email)}`,
+    )
+    response.cookies.delete(GOOGLE_OAUTH_STATE_COOKIE)
+    writeStoredGoogleAccounts(response, nextAccounts)
+    return response
+  }
 
   const response = NextResponse.redirect(
     `${origin}/?connected=${encodeURIComponent(accountRecord.email)}`,

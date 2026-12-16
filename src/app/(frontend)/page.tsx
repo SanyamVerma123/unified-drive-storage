@@ -191,6 +191,12 @@ export default function HomePage() {
             <SharedView
               sharedFolders={ws.sharedFolders}
               sharedFiles={ws.sharedFiles}
+              sharedInbox={ws.sharedInbox}
+              activeSharedToken={ws.activeSharedToken}
+              onOpenSharedToken={ws.handleOpenSharedToken}
+              onCloseSharedToken={() => ws.setActiveSharedToken(null)}
+              onRemoveSharedToken={ws.handleRemoveSharedToken}
+              onSharedInboxRefresh={ws.refreshSharedInbox}
               onOpenFolder={ws.openFolderInExplorer}
               onOpenFile={(fileId) => ws.setPreviewFileId(fileId)}
               onReturnLibrary={() => ws.navigateToTab('Library')}

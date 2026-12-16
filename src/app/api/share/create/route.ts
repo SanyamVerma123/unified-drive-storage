@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import {
   createShareToken,
   ensureFreshAccessToken,
+  getPublicAppOrigin,
   readStoredGoogleAccounts,
 } from '@/lib/google-drive'
 
@@ -39,9 +40,10 @@ export async function POST(request: NextRequest) {
     at: fresh.refreshToken ? undefined : fresh.accessToken,
   })
 
-  const origin = request.headers.get('origin') || request.nextUrl.origin
+  const origin = getPublicAppOrigin(request)
   return NextResponse.json({
     token,
     shareUrl: `${origin}/share/${token}`,
+    deepLinkUrl: `unifieddrive://share/${token}`,
   })
 }

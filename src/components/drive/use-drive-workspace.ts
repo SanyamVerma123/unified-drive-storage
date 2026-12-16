@@ -19,6 +19,14 @@ import {
   type GlassThemeId,
   type UploadingItem,
 } from './drive-data'
+import { readPendingAndroidSharedFiles } from './mobile-bridge'
+import {
+  extractShareTokenFromInput,
+  readSharedInbox,
+  removeFromSharedInbox,
+  SHARED_INBOX_EVENT,
+  type SharedInboxEntry,
+} from './shared-inbox'
 import { computeStorageTotals } from './storage-views'
 
 export type NavTab = 'Library' | 'Folders' | 'Storage' | 'Shared' | 'Starred' | 'Settings'
@@ -67,6 +75,8 @@ export function useDriveWorkspace() {
   } | null>(null)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
   const [googleOAuthConfigured, setGoogleOAuthConfigured] = useState(false)
+  const [sharedInbox, setSharedInbox] = useState<SharedInboxEntry[]>([])
+  const [activeSharedToken, setActiveSharedToken] = useState<string | null>(null)
 
   const toastTimerRef = useRef<number | null>(null)
   const completedUploadIdsRef = useRef<Set<string>>(new Set())
@@ -1071,6 +1081,125 @@ export function useDriveWorkspace() {
     })
   }, [])
 
+  const refreshSharedInbox = useCallback(() => {
+    setSharedInbox(readSharedInbox())
+  }, [])
+
+  const handleOpenSharedToken = useCallback((token: string) => {
+    setActiveSharedToken(token)
+    setActiveTab('Shared')
+  }, [])
+
+  const handleRemoveSharedToken = useCallback(
+    (token: string) => {
+      const next = removeFromSharedInbox(token)
+      setSharedInbox(next)
+      if (activeSharedToken === token) {
+        setActiveSharedToken(null)
+      }
+      showToast('Removed shared link from app inbox')
+    },
+    [activeSharedToken, showToast],
+  )
+
+  const handleIncomingDeepLink = useCallback(
+    async (rawUrl: string) => {
+      if (!rawUrl) return
+      try {
+        const normalized = rawUrl.startsWith('unifieddrive://')
+          ? rawUrl.replace('unifieddrive://', 'https://unified.local/')
+          : rawUrl
+        const parsedUrl = new URL(normalized, window.location.origin)
+
+        if (parsedUrl.pathname === '/auth' || parsedUrl.hostname === 'auth') {
+          const handoff = parsedUrl.searchParams.get('handoff')
+          if (handoff) {
+            const res = await fetch('/api/google/mobile-handoff', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ handoff }),
+            })
+            if (res.ok) {
+              const json = (await res.json()) as { email?: string }
+              await syncLiveGoogleWorkspace()
+              showToast(`Connected ${json.email || 'Google Drive'} to mobile pool`)
+            } else {
+              showToast('Could not complete Google sign-in handoff')
+            }
+          }
+          return
+        }
+
+        const shareMatch = extractShareTokenFromInput(rawUrl)
+        if (shareMatch?.token) {
+          setActiveSharedToken(shareMatch.token)
+          setActiveTab('Shared')
+          showToast('Opened shared folder directly inside your app')
+        }
+      } catch {
+        // Ignore malformed deep links
+      }
+    },
+    [showToast, syncLiveGoogleWorkspace],
+  )
+
+  useEffect(() => {
+    refreshSharedInbox()
+    const onInboxUpdate = () => refreshSharedInbox()
+    window.addEventListener(SHARED_INBOX_EVENT, onInboxUpdate)
+
+    const params = new URLSearchParams(window.location.search)
+    const openShareParam = params.get('openShare')
+    if (openShareParam) {
+      setActiveSharedToken(openShareParam)
+      setActiveTab('Shared')
+      window.history.replaceState({}, '', window.location.pathname)
+    }
+
+    const win = window as unknown as {
+      __unifiedReceiveDeepLink?: (url: string) => void
+      __unifiedPendingSharesReady?: () => void
+    }
+    win.__unifiedReceiveDeepLink = (url: string) => {
+      void handleIncomingDeepLink(url)
+    }
+
+    const initialLink = window.UnifiedNative?.consumeInitialDeepLink?.()
+    if (initialLink) {
+      void handleIncomingDeepLink(initialLink)
+    }
+
+    const drainAndroidSharedFiles = async () => {
+      const incoming = await readPendingAndroidSharedFiles()
+      if (incoming.length === 0) return
+      const targetAcc = accounts.find((a) => a.status === 'connected') ?? accounts[0]
+      if (!targetAcc) {
+        showToast(
+          `Received ${incoming.length} file${incoming.length === 1 ? '' : 's'} from Android — connect a Google Drive first to upload.`,
+        )
+        setConnectModalOpen(true)
+        return
+      }
+      const bestAcc =
+        [...accounts.filter((a) => a.status === 'connected')].sort(
+          (a, b) => b.totalGb - b.usedGb - (a.totalGb - a.usedGb),
+        )[0] ?? targetAcc
+      showToast(
+        `Uploading ${incoming.length} file${incoming.length === 1 ? '' : 's'} from Android to Unified Bucket...`,
+      )
+      await handleUploadFiles(incoming, 'unified-root', bestAcc.id)
+    }
+
+    win.__unifiedPendingSharesReady = () => {
+      void drainAndroidSharedFiles()
+    }
+    void drainAndroidSharedFiles()
+
+    return () => {
+      window.removeEventListener(SHARED_INBOX_EVENT, onInboxUpdate)
+    }
+  }, [accounts, handleIncomingDeepLink, handleUploadFiles, refreshSharedInbox, showToast])
+
   return {
     // State
     activeTab,
@@ -1103,6 +1232,8 @@ export function useDriveWorkspace() {
     shareTarget,
     toastMessage,
     googleOAuthConfigured,
+    sharedInbox,
+    activeSharedToken,
 
     // Derived values
     storageTotals,
@@ -1133,6 +1264,10 @@ export function useDriveWorkspace() {
     setShareTarget,
     handleShareFile,
     handleShareFolder,
+    handleOpenSharedToken,
+    handleRemoveSharedToken,
+    setActiveSharedToken,
+    refreshSharedInbox,
     dismissToast,
     navigateToTab,
     openFolderInExplorer,

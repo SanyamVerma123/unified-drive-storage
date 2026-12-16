@@ -1,0 +1,22 @@
+{
+  "appId": "app.vercel.unifieddrive",
+  "appName": "Unified Drive",
+  "webDir": "www",
+  "server": {
+    "url": "https://unified-drive-storage.vercel.app",
+    "cleartext": false,
+    "androidScheme": "https",
+    "allowNavigation": [
+      "unified-drive-storage.vercel.app",
+      "*.vercel.app",
+      "accounts.google.com",
+      "*.googleusercontent.com",
+      "*.googleapis.com"
+    ]
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  }
+}

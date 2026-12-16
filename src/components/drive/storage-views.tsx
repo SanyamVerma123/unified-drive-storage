@@ -4,6 +4,7 @@ import Link from 'next/link'
 import React, { useState } from 'react'
 import { GLASS_THEMES, type DriveAccount, type GlassThemeId } from './drive-data'
 import { GoogleDriveMark, UiIcon } from './drive-icons'
+import { isNativeAndroidApp } from './mobile-bridge'
 import type { PoolMode } from './use-drive-workspace'
 
 export interface UnifiedStorageStripProps {
@@ -646,6 +647,34 @@ export function StorageAndSettingsView({
           </div>
         </div>
       )}
+
+      {/* Mobile Android APK Storage Device Card */}
+      <div className="glass-card mt-6 flex flex-wrap items-center justify-between gap-4 rounded-[24px] p-5 sm:p-6">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="glass-success-badge rounded-full px-3 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em]">
+              {isNativeAndroidApp() ? 'Connected via Android APK' : 'Android Mobile Storage App'}
+            </span>
+          </div>
+          <h2 className="mt-2 font-serif text-xl">Use Mobile Phone as Connected Cloud Storage</h2>
+          <p className="glass-muted mt-1 max-w-2xl text-xs leading-5">
+            Install the GitHub-built Android APK to share photos, videos, and files directly from
+            Android Gallery or WhatsApp into your Unified Bucket, open shared folder URLs right in
+            the app, and launch external Android Gallery / VLC / PDF viewers.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="https://github.com/SanyamVerma123/unified-drive-storage/releases/latest"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="glass-btn-primary inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold text-white"
+          >
+            <UiIcon name="download" size={14} />
+            <span>Download Android APK</span>
+          </a>
+        </div>
+      </div>
     </div>
   )
 }

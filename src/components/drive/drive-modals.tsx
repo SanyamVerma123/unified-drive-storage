@@ -16,6 +16,12 @@ import {
   type GlassThemeId,
 } from './drive-data'
 import { FilePocketThumb, GoogleDriveMark, UiIcon } from './drive-icons'
+import {
+  isNativeAndroidApp,
+  openExternalUrlOnMobile,
+  openGoogleAuthInMobile,
+  shareLinkNatively,
+} from './mobile-bridge'
 import type { PoolMode } from './use-drive-workspace'
 
 const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/
@@ -228,7 +234,38 @@ export function FilePreviewModal({
   }
 
   const handleOpenWithExternalApp = async () => {
-    // 1. Prefer OS native share / app chooser sheet (Gallery, Drive, PDF Viewer, Docs, etc.) when supported
+    // 1. Inside the Android APK, resolve a short-lived signed HTTPS stream link and trigger Android OS "Open With" chooser (Gallery, VLC, PDF Reader)
+    if (isNativeAndroidApp()) {
+      if (file.previewUrl?.startsWith('/api/share/content')) {
+        openExternalUrlOnMobile(file.previewUrl, file.name, file.mimeType || '*/*')
+        return
+      }
+      if (file.externalId && file.accountId && file.accountId !== 'shared') {
+        try {
+          const res = await fetch('/api/google/open-link', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              accountId: file.accountId,
+              fileId: file.externalId,
+              mimeType: file.mimeType,
+              name: file.name,
+            }),
+          })
+          if (res.ok) {
+            const json = (await res.json()) as { url?: string }
+            if (json.url) {
+              openExternalUrlOnMobile(json.url, file.name, file.mimeType || '*/*')
+              return
+            }
+          }
+        } catch {
+          // fall through to standard share/open below
+        }
+      }
+    }
+
+    // 2. Prefer Web Share OS sheet (Gallery, Drive, PDF Viewer, Docs, etc.) when supported
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
         if (file.previewUrl) {
@@ -1061,6 +1098,14 @@ export function ConnectDriveModal({
     const params = new URLSearchParams()
     if (clean) params.set('email', clean)
     if (label.trim()) params.set('label', label.trim())
+    if (isNativeAndroidApp()) {
+      params.set('mobile', '1')
+      const authUrl = `/api/google/auth?${params.toString()}`
+      if (openGoogleAuthInMobile(authUrl)) {
+        onClose()
+        return
+      }
+    }
     window.location.href = `/api/google/auth?${params.toString()}`
   }
 
@@ -1954,11 +1999,18 @@ export function ShareLinkModal({
   }
 
   const handleNativeShare = async () => {
-    if (!shareUrl || typeof navigator === 'undefined' || !navigator.share) return
+    if (!shareUrl) return
+    const title = `Shared via Pails: ${target.name}`
+    const text =
+      target.kind === 'folder'
+        ? `Open the "${target.name}" folder directly in Unified Drive`
+        : `Open ${target.name} in Unified Drive`
+    if (shareLinkNatively(title, text, shareUrl)) return
+    if (typeof navigator === 'undefined' || !navigator.share) return
     try {
       await navigator.share({
-        title: `Shared via Pails: ${target.name}`,
-        text: `Open ${target.name} in Pails`,
+        title,
+        text,
         url: shareUrl,
       })
     } catch {
@@ -1970,20 +2022,23 @@ export function ShareLinkModal({
     <GlassModalShell
       labelledBy="share-link-title"
       onClose={onClose}
-      maxWidthClass="max-w-[490px]"
+      maxWidthClass="max-w-[520px]"
       className="max-h-[92vh] overflow-y-auto rounded-[28px] p-6 sm:p-7"
     >
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="glass-accent-text text-[10px] font-semibold uppercase tracking-[0.2em]">
-            SCOPED PAILS CLOUD SHARE
+            {target.kind === 'folder'
+              ? 'ENTIRE FOLDER CLOUD SHARE URL'
+              : 'SCOPED PAILS CLOUD SHARE'}
           </p>
           <h2 id="share-link-title" className="mt-1 font-serif text-2xl tracking-tight">
             Share “{target.name}”
           </h2>
           <p className="glass-muted mt-1 text-xs leading-5">
-            Recipients open this exact {target.kind} directly inside your Pails app—no Google Drive
-            link, sign-in, or access to any other folders.
+            {target.kind === 'folder'
+              ? 'Send this single URL to share the entire folder, its subfolders, photos, videos, and files cleanly inside Pails—no Google Drive sign-in needed, and recipients can save it directly into their mobile app.'
+              : 'Recipients open this exact file directly inside your Pails app—no Google Drive link, sign-in, or access to any other folders.'}
           </p>
         </div>
         <button
@@ -1999,7 +2054,7 @@ export function ShareLinkModal({
       <div className="mt-5">
         {loading ? (
           <div className="glass-subpanel rounded-2xl p-5 text-center text-xs glass-muted">
-            Generating encrypted Pails share link...
+            Generating encrypted Pails {target.kind} link...
           </div>
         ) : error ? (
           <div className="glass-subpanel rounded-2xl p-4 text-xs glass-danger-text">{error}</div>
@@ -2018,22 +2073,34 @@ export function ShareLinkModal({
                 onClick={handleCopy}
                 className="glass-btn-primary shrink-0 rounded-full px-4 py-2 text-xs font-semibold text-white"
               >
-                {copied ? 'Copied' : 'Copy Link'}
+                {copied ? 'Copied!' : target.kind === 'folder' ? 'Copy Folder URL' : 'Copy Link'}
               </button>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] glass-muted">
-              <span>Valid 30 days · Scoped to this {target.kind} only</span>
-              {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
-                <button
-                  type="button"
-                  onClick={handleNativeShare}
+              <span>Valid 30 days · Works in Browser &amp; Mobile APK</span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <a
+                  href={shareUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="glass-btn inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-current"
                 >
-                  <UiIcon name="shared" size={13} />
-                  <span>Share via App…</span>
-                </button>
-              )}
+                  <UiIcon name="external" size={12} />
+                  <span>Preview</span>
+                </a>
+                {(isNativeAndroidApp() ||
+                  (typeof navigator !== 'undefined' && typeof navigator.share === 'function')) && (
+                  <button
+                    type="button"
+                    onClick={handleNativeShare}
+                    className="glass-btn inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-current"
+                  >
+                    <UiIcon name="shared" size={13} />
+                    <span>Send via Apps</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         )}

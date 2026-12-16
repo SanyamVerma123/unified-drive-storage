@@ -1,0 +1,17 @@
+{
+  "name": "unified-drive-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Android APK wrapper for Unified Drive Storage powered by Capacitor",
+  "scripts": {
+    "cap:sync": "cap sync android",
+    "cap:open": "cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.4.0",
+    "@capacitor/core": "^7.4.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.4.0"
+  }
+}
