@@ -145,20 +145,25 @@ export function prefetchAdjacentMedia(
  */
 export async function uploadDirectToGoogleDrive({
   file,
+  fileName: explicitFileName,
   accessToken,
   parentExternalId,
   onProgress,
   onXhr,
+  onSessionUrl,
 }: {
-  file: File
+  file: Blob
+  fileName?: string
   accessToken: string
   parentExternalId?: string
   onProgress: (pct: number) => void
   onXhr?: (xhr: XMLHttpRequest) => void
+  onSessionUrl?: (uploadUrl: string) => void
 }): Promise<UploadedGoogleFileResult> {
+  const fileName = explicitFileName || (file instanceof File ? file.name : 'upload-item')
   const mimeType = file.type || 'application/octet-stream'
   const metadata: Record<string, unknown> = {
-    name: file.name,
+    name: fileName,
   }
   if (parentExternalId) {
     metadata.parents = [parentExternalId]
@@ -226,6 +231,7 @@ export async function uploadDirectToGoogleDrive({
   if (!uploadUrl) {
     throw new Error('Missing Google resumable Location header')
   }
+  onSessionUrl?.(uploadUrl)
 
   return new Promise<UploadedGoogleFileResult>((resolve, reject) => {
     const xhr = new XMLHttpRequest()
@@ -251,6 +257,88 @@ export async function uploadDirectToGoogleDrive({
     xhr.onabort = () => reject(new DOMException('Upload aborted', 'AbortError'))
     xhr.onerror = () => reject(new Error('Direct resumable network error'))
     xhr.send(file)
+  })
+}
+
+/**
+ * Queries a Google resumable upload session URI for already-received bytes (308 Resume Incomplete)
+ * and continues uploading only the remaining slice after a browser refresh/interruption.
+ */
+export async function resumeGoogleResumableUpload({
+  file,
+  uploadUrl,
+  onProgress,
+  onXhr,
+}: {
+  file: Blob
+  uploadUrl: string
+  onProgress: (pct: number) => void
+  onXhr?: (xhr: XMLHttpRequest) => void
+}): Promise<UploadedGoogleFileResult> {
+  const totalSize = file.size
+  if (totalSize === 0) {
+    throw new Error('RESUMABLE_EXPIRED')
+  }
+
+  const statusRes = await fetch(uploadUrl, {
+    method: 'PUT',
+    headers: {
+      'Content-Range': `bytes */${totalSize}`,
+    },
+  })
+
+  if (statusRes.status === 200 || statusRes.status === 201) {
+    onProgress(100)
+    return (await statusRes.json()) as UploadedGoogleFileResult
+  }
+
+  if (statusRes.status !== 308) {
+    throw new Error('RESUMABLE_EXPIRED')
+  }
+
+  let startByte = 0
+  const rangeHeader = statusRes.headers.get('range')
+  if (rangeHeader) {
+    const match = rangeHeader.match(/bytes=0-(\d+)/)
+    if (match?.[1]) {
+      startByte = Number(match[1]) + 1
+    }
+  }
+
+  if (startByte >= totalSize) {
+    throw new Error('RESUMABLE_EXPIRED')
+  }
+
+  onProgress(Math.min(99, Math.round((startByte / totalSize) * 100)))
+  const remainingSlice = file.slice(startByte)
+  const mimeType = file.type || 'application/octet-stream'
+
+  return new Promise<UploadedGoogleFileResult>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    onXhr?.(xhr)
+    xhr.open('PUT', uploadUrl)
+    xhr.setRequestHeader('Content-Type', mimeType)
+    xhr.setRequestHeader('Content-Range', `bytes ${startByte}-${totalSize - 1}/${totalSize}`)
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable) {
+        const uploadedSoFar = startByte + ev.loaded
+        onProgress(Math.min(99, Math.round((uploadedSoFar / totalSize) * 100)))
+      }
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve(JSON.parse(xhr.responseText) as UploadedGoogleFileResult)
+        } catch {
+          reject(new Error('Invalid Google Drive resumed response'))
+        }
+      } else {
+        reject(new Error(`Resumed PUT HTTP ${xhr.status}`))
+      }
+    }
+    xhr.onabort = () => reject(new DOMException('Upload aborted', 'AbortError'))
+    xhr.onerror = () => reject(new Error('Resumed upload network error'))
+    xhr.send(remainingSlice)
   })
 }
 

@@ -21,6 +21,7 @@ import {
 } from './drive-data'
 import {
   getValidDirectToken,
+  resumeGoogleResumableUpload,
   runWithConcurrency,
   uploadDirectToGoogleDrive,
   type DirectAccountToken,
@@ -34,6 +35,13 @@ import {
   type SharedInboxEntry,
 } from './shared-inbox'
 import { computeStorageTotals } from './storage-views'
+import {
+  listPendingUploads,
+  removePendingUpload,
+  savePendingUpload,
+  updatePendingUploadState,
+  type PersistedUploadRecord,
+} from './upload-queue-store'
 
 export type NavTab = 'Library' | 'Folders' | 'Storage' | 'Shared' | 'Starred' | 'Settings'
 export type HomeFileCategory = 'All files' | FileKind
@@ -88,6 +96,7 @@ export function useDriveWorkspace() {
   const toastTimerRef = useRef<number | null>(null)
   const completedUploadIdsRef = useRef<Set<string>>(new Set())
   const activeUploadXhrsRef = useRef<Map<string, XMLHttpRequest>>(new Map())
+  const resumedQueueRef = useRef<boolean>(false)
 
   const dismissToast = useCallback(() => {
     if (toastTimerRef.current !== null) {
@@ -115,6 +124,18 @@ export function useDriveWorkspace() {
       }
     }
   }, [])
+
+  // Prevent accidental page refresh/close while an upload stream is actively transmitting
+  useEffect(() => {
+    const hasRunningLive = uploads.some((u) => u.isLive && !u.paused)
+    if (!hasRunningLive) return
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload)
+  }, [uploads])
 
   // Single-request parallel Google Workspace sync (replaces sequential status -> files waterfall)
   const syncLiveGoogleWorkspace = useCallback(async () => {
@@ -163,10 +184,258 @@ export function useDriveWorkspace() {
         setUserName((prev) => (prev === 'Workspace' ? primary.label.replace(/ Drive$/i, '') : prev))
         setUserHandle((prev) => (prev === 'Not connected' ? primary.email : prev))
       }
+
+      return {
+        accounts: liveAccounts,
+        files: nextFiles,
+        directTokens: data.directTokens ?? {},
+      }
     } catch {
       // Keep cached/local workspace intact if network request fails
+      return undefined
     }
   }, [])
+
+  const executeSingleLiveUpload = useCallback(
+    async ({
+      upId,
+      blob,
+      fileName,
+      mimeType,
+      sizeBytes,
+      targetAccount,
+      resolvedFolderId,
+      targetFolderExternalId,
+      existingUploadUrl,
+      tokensMap,
+    }: {
+      upId: string
+      blob: Blob
+      fileName: string
+      mimeType: string
+      sizeBytes: number
+      targetAccount: DriveAccount
+      resolvedFolderId: string
+      targetFolderExternalId?: string
+      existingUploadUrl?: string
+      tokensMap?: Record<string, DirectAccountToken>
+    }) => {
+      let lastSavedPct = -1
+      const updateProgress = (pct: number) => {
+        setUploads((prev) =>
+          prev.map((u) => (u.id === upId ? { ...u, progress: pct, paused: false } : u)),
+        )
+        if (pct >= lastSavedPct + 8 || pct >= 99) {
+          lastSavedPct = pct
+          void updatePendingUploadState(upId, { progress: pct })
+        }
+      }
+
+      const saveSessionUrl = (uploadUrl: string) => {
+        void updatePendingUploadState(upId, { uploadUrl })
+      }
+
+      const appendUploadedOptimistically = (created?: {
+        id: string
+        name?: string
+        mimeType?: string
+        webViewLink?: string
+      }) => {
+        if (!created?.id) return
+        const { sizeMb, sizeLabel } = formatByteSize(sizeBytes)
+        const kind = inferFileKindFromMeta(fileName, mimeType)
+        const resolvedMime = created.mimeType || mimeType || 'application/octet-stream'
+        const localObjectUrl = sizeBytes <= 25 * 1024 * 1024 ? URL.createObjectURL(blob) : undefined
+        const contentProxyUrl = `/api/google/content?accountId=${encodeURIComponent(targetAccount.id)}&fileId=${encodeURIComponent(created.id)}&mimeType=${encodeURIComponent(resolvedMime)}&name=${encodeURIComponent(created.name || fileName)}`
+
+        const optimisticRecord: DriveFile = {
+          id: `gfil-${targetAccount.id}-${created.id}`,
+          externalId: created.id,
+          folderId: targetFolderExternalId ? resolvedFolderId : `root-${targetAccount.id}`,
+          accountId: targetAccount.id,
+          name: created.name || fileName,
+          kind,
+          mimeType: resolvedMime,
+          sizeMb,
+          sizeLabel,
+          uploadedAgo: 'Just now',
+          uploadedOrder: Date.now(),
+          openedCount: 1,
+          owner: targetAccount.label,
+          ownerInitials: targetAccount.label.slice(0, 2).toUpperCase(),
+          ownerColor: targetAccount.color,
+          starred: false,
+          shared: false,
+          summary: `Synced live from ${targetAccount.email} (${resolvedMime})`,
+          previewUrl: localObjectUrl || contentProxyUrl,
+          thumbnailUrl:
+            kind === 'Photos' || kind === 'Video' || kind === 'PDF'
+              ? localObjectUrl || `${contentProxyUrl}&thumb=1`
+              : undefined,
+          webViewLink: created.webViewLink,
+          isLiveGoogleItem: true,
+        }
+        setFiles((prev) => {
+          const withoutDup = prev.filter((item) => item.id !== optimisticRecord.id)
+          return [optimisticRecord, ...withoutDup]
+        })
+      }
+
+      const finishSuccess = (
+        created?: {
+          id: string
+          name?: string
+          mimeType?: string
+          webViewLink?: string
+        } | null,
+      ) => {
+        void removePendingUpload(upId)
+        setUploads((prev) => prev.filter((u) => u.id !== upId))
+        if (created) appendUploadedOptimistically(created)
+        showToast(
+          poolMode === 'unified'
+            ? `Uploaded "${fileName}" to Unified Bucket`
+            : `Uploaded "${fileName}" directly to ${targetAccount.email}`,
+        )
+      }
+
+      try {
+        // 0. If recovering an interrupted resumable session after page refresh, query Google's byte offset first
+        if (existingUploadUrl) {
+          try {
+            const resumed = await resumeGoogleResumableUpload({
+              file: blob,
+              uploadUrl: existingUploadUrl,
+              onProgress: updateProgress,
+              onXhr: (xhr) => activeUploadXhrsRef.current.set(upId, xhr),
+            })
+            finishSuccess(resumed)
+            return
+          } catch (err) {
+            if (err instanceof DOMException && err.name === 'AbortError') throw err
+            // Resumable session expired or unavailable; fall through cleanly to fresh transfer
+          }
+        }
+
+        // 1. Direct browser -> Google Edge using short-lived session token (0 Vercel hops)
+        const directAccessToken = getValidDirectToken(tokensMap ?? directTokens, targetAccount.id)
+        if (directAccessToken) {
+          try {
+            const created = await uploadDirectToGoogleDrive({
+              file: blob,
+              fileName,
+              accessToken: directAccessToken,
+              parentExternalId: targetFolderExternalId,
+              onProgress: updateProgress,
+              onXhr: (xhr) => activeUploadXhrsRef.current.set(upId, xhr),
+              onSessionUrl: saveSessionUrl,
+            })
+            finishSuccess(created)
+            return
+          } catch (err) {
+            if (err instanceof DOMException && err.name === 'AbortError') throw err
+            updateProgress(0)
+          }
+        }
+
+        // 2. Fallback: Server-minted Resumable CORS upload directly to Google
+        const sessionRes = await fetch('/api/google/upload/session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: fileName,
+            mimeType,
+            size: sizeBytes,
+            accountId: targetAccount.id,
+            parentExternalId: targetFolderExternalId,
+          }),
+        })
+
+        if (sessionRes.ok) {
+          const { uploadUrl } = (await sessionRes.json()) as { uploadUrl?: string }
+          if (uploadUrl) {
+            saveSessionUrl(uploadUrl)
+            const created = await new Promise<{
+              id: string
+              name?: string
+              mimeType?: string
+              webViewLink?: string
+            } | null>((resolve, reject) => {
+              const xhr = new XMLHttpRequest()
+              activeUploadXhrsRef.current.set(upId, xhr)
+              xhr.open('PUT', uploadUrl)
+              xhr.setRequestHeader('Content-Type', mimeType)
+              xhr.upload.onprogress = (ev) => {
+                if (ev.lengthComputable) {
+                  updateProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)))
+                }
+              }
+              xhr.onload = () => {
+                if (xhr.status >= 200 && xhr.status < 300) {
+                  try {
+                    resolve(JSON.parse(xhr.responseText))
+                  } catch {
+                    resolve(null)
+                  }
+                } else {
+                  reject(new Error(`HTTP ${xhr.status}`))
+                }
+              }
+              xhr.onabort = () => reject(new DOMException('Upload aborted', 'AbortError'))
+              xhr.onerror = () => reject(new Error('Direct CORS upload failed'))
+              xhr.send(blob)
+            })
+            finishSuccess(created)
+            return
+          }
+        }
+
+        // 3. Final fallback: Server multipart upload via XHR for real byte progress
+        const form = new FormData()
+        form.append('file', blob, fileName)
+        form.append('accountId', targetAccount.id)
+        if (targetFolderExternalId) {
+          form.append('parentExternalId', targetFolderExternalId)
+        }
+        const resJson = await new Promise<{
+          file?: { id: string; name?: string; mimeType?: string; webViewLink?: string }
+        }>((resolve, reject) => {
+          const xhr = new XMLHttpRequest()
+          activeUploadXhrsRef.current.set(upId, xhr)
+          xhr.open('POST', '/api/google/upload')
+          xhr.upload.onprogress = (ev) => {
+            if (ev.lengthComputable) {
+              updateProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)))
+            }
+          }
+          xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) {
+              try {
+                resolve(JSON.parse(xhr.responseText))
+              } catch {
+                resolve({})
+              }
+            } else {
+              reject(new Error(`HTTP ${xhr.status}`))
+            }
+          }
+          xhr.onabort = () => reject(new DOMException('Upload aborted', 'AbortError'))
+          xhr.onerror = () => reject(new Error('Server multipart upload failed'))
+          xhr.send(form)
+        })
+        finishSuccess(resJson.file)
+      } catch (err) {
+        void removePendingUpload(upId)
+        setUploads((prev) => prev.filter((u) => u.id !== upId))
+        if (!(err instanceof DOMException && err.name === 'AbortError')) {
+          showToast(`Failed to upload "${fileName}"`)
+        }
+      } finally {
+        activeUploadXhrsRef.current.delete(upId)
+      }
+    },
+    [directTokens, poolMode, showToast],
+  )
 
   useEffect(() => {
     try {
@@ -189,7 +458,81 @@ export function useDriveWorkspace() {
     } catch {
       // ignore storage access issues
     }
-    void syncLiveGoogleWorkspace()
+
+    // Hydrate persisted uploads from IndexedDB immediately so refreshing mid-upload keeps the queue visible
+    void listPendingUploads().then((persisted) => {
+      if (persisted.length === 0) return
+      const restoredItems: UploadingItem[] = persisted.map((rec) => ({
+        id: rec.id,
+        name: rec.name,
+        kind: rec.kind,
+        sizeLabel: rec.sizeLabel,
+        sizeMb: rec.sizeMb,
+        accountEmail: rec.accountEmail,
+        accountId: rec.accountId,
+        folderId: rec.folderId,
+        progress: rec.progress,
+        ringColor: rec.ringColor,
+        paused: !rec.file,
+        isLive: true,
+        mimeType: rec.mimeType,
+      }))
+      setUploads((prev) => {
+        const ids = new Set(restoredItems.map((r) => r.id))
+        return [...restoredItems, ...prev.filter((p) => !ids.has(p.id))]
+      })
+    })
+
+    void syncLiveGoogleWorkspace().then(async (syncResult) => {
+      if (!syncResult || resumedQueueRef.current) return
+      resumedQueueRef.current = true
+      const pending = await listPendingUploads()
+      if (pending.length === 0) return
+
+      const resumableList: PersistedUploadRecord[] = []
+      for (const rec of pending) {
+        const alreadySynced =
+          !rec.uploadUrl &&
+          syncResult.files.some(
+            (f) =>
+              f.name === rec.name &&
+              Math.abs((f.sizeMb || 0) - rec.sizeMb) < 0.08 &&
+              (f.uploadedAgo === 'Just now' || f.uploadedAgo === '1m ago'),
+          )
+        if (alreadySynced) {
+          void removePendingUpload(rec.id)
+          setUploads((prev) => prev.filter((u) => u.id !== rec.id))
+        } else if (rec.file) {
+          resumableList.push(rec)
+        }
+      }
+
+      if (resumableList.length > 0) {
+        showToast(
+          `Resuming ${resumableList.length} interrupted upload${resumableList.length === 1 ? '' : 's'}...`,
+        )
+        await runWithConcurrency(resumableList, 3, async (rec) => {
+          const targetAcc =
+            syncResult.accounts.find((a) => a.id === rec.accountId) ??
+            syncResult.accounts.find((a) => a.status === 'connected') ??
+            syncResult.accounts[0]
+          if (!targetAcc || !rec.file) return
+          await executeSingleLiveUpload({
+            upId: rec.id,
+            blob: rec.file,
+            fileName: rec.name,
+            mimeType: rec.mimeType,
+            sizeBytes: rec.sizeBytes,
+            targetAccount: targetAcc,
+            resolvedFolderId: rec.folderId,
+            targetFolderExternalId: rec.targetFolderExternalId,
+            existingUploadUrl: rec.uploadUrl,
+            tokensMap: syncResult.directTokens,
+          })
+        })
+        void syncLiveGoogleWorkspace()
+      }
+    })
     const params = new URLSearchParams(window.location.search)
     const connectedEmail = params.get('connected')
     const oauthError = params.get('oauth_error')
@@ -823,10 +1166,11 @@ export function useDriveWorkspace() {
       }
 
       if (targetAccount.isLiveOAuth) {
+        const stamp = Date.now()
         const uploadItems: UploadingItem[] = selectedFiles.map((f, idx) => {
           const { sizeMb, sizeLabel } = formatByteSize(f.size)
           return {
-            id: `up-live-${Date.now()}-${idx}`,
+            id: `up-live-${stamp}-${idx}`,
             name: f.name,
             kind: inferFileKindFromMeta(f.name, f.type),
             sizeLabel,
@@ -843,192 +1187,39 @@ export function useDriveWorkspace() {
         })
         setUploads((prev) => [...uploadItems, ...prev])
 
-        await runWithConcurrency(selectedFiles, 3, async (f, idx) => {
-          const upId = uploadItems[idx].id
-          const updateProgress = (pct: number) => {
-            setUploads((prev) =>
-              prev.map((u) => (u.id === upId ? { ...u, progress: pct, paused: false } : u)),
-            )
-          }
-
-          const appendUploadedOptimistically = (created?: {
-            id: string
-            name?: string
-            mimeType?: string
-            webViewLink?: string
-          }) => {
-            if (!created?.id) return
-            const { sizeMb, sizeLabel } = formatByteSize(f.size)
-            const kind = inferFileKindFromMeta(f.name, f.type)
-            const resolvedMime = created.mimeType || f.type || 'application/octet-stream'
-            const localObjectUrl = f.size <= 25 * 1024 * 1024 ? URL.createObjectURL(f) : undefined
-            const contentProxyUrl = `/api/google/content?accountId=${encodeURIComponent(targetAccount.id)}&fileId=${encodeURIComponent(created.id)}&mimeType=${encodeURIComponent(resolvedMime)}&name=${encodeURIComponent(created.name || f.name)}`
-
-            const optimisticRecord: DriveFile = {
-              id: `gfil-${targetAccount.id}-${created.id}`,
-              externalId: created.id,
-              folderId: targetFolderExternalId ? resolvedFolderId : `root-${targetAccount.id}`,
+        await Promise.all(
+          selectedFiles.map((f, idx) =>
+            savePendingUpload({
+              id: uploadItems[idx].id,
+              file: f,
+              name: f.name,
+              kind: uploadItems[idx].kind,
+              sizeLabel: uploadItems[idx].sizeLabel,
+              sizeMb: uploadItems[idx].sizeMb ?? 0.1,
+              sizeBytes: f.size,
+              mimeType: f.type || 'application/octet-stream',
               accountId: targetAccount.id,
-              name: created.name || f.name,
-              kind,
-              mimeType: resolvedMime,
-              sizeMb,
-              sizeLabel,
-              uploadedAgo: 'Just now',
-              uploadedOrder: Date.now(),
-              openedCount: 1,
-              owner: targetAccount.label,
-              ownerInitials: targetAccount.label.slice(0, 2).toUpperCase(),
-              ownerColor: targetAccount.color,
-              starred: false,
-              shared: false,
-              summary: `Synced live from ${targetAccount.email} (${resolvedMime})`,
-              previewUrl: localObjectUrl || contentProxyUrl,
-              thumbnailUrl:
-                kind === 'Photos' || kind === 'Video' || kind === 'PDF'
-                  ? localObjectUrl || `${contentProxyUrl}&thumb=1`
-                  : undefined,
-              webViewLink: created.webViewLink,
-              isLiveGoogleItem: true,
-            }
-            setFiles((prev) => {
-              const withoutDup = prev.filter((item) => item.id !== optimisticRecord.id)
-              return [optimisticRecord, ...withoutDup]
-            })
-          }
+              accountEmail: uploadItems[idx].accountEmail,
+              folderId: resolvedFolderId,
+              targetFolderExternalId,
+              progress: 0,
+              ringColor: uploadItems[idx].ringColor,
+              createdAt: stamp + idx,
+            }),
+          ),
+        )
 
-          try {
-            // 1. Fastest path: Direct browser -> Google Edge using short-lived session token (0 Vercel hops!)
-            const directAccessToken = getValidDirectToken(directTokens, targetAccount.id)
-            if (directAccessToken) {
-              try {
-                const created = await uploadDirectToGoogleDrive({
-                  file: f,
-                  accessToken: directAccessToken,
-                  parentExternalId: targetFolderExternalId,
-                  onProgress: updateProgress,
-                  onXhr: (xhr) => activeUploadXhrsRef.current.set(upId, xhr),
-                })
-                setUploads((prev) => prev.filter((u) => u.id !== upId))
-                appendUploadedOptimistically(created)
-                showToast(
-                  poolMode === 'unified'
-                    ? `Uploaded "${f.name}" to Unified Bucket`
-                    : `Uploaded "${f.name}" directly to ${targetAccount.email}`,
-                )
-                return
-              } catch (err) {
-                if (err instanceof DOMException && err.name === 'AbortError') throw err
-                updateProgress(0)
-                // Fall back to server-minted resumable session below
-              }
-            }
-
-            // 2. Fallback: Server-minted Resumable CORS upload directly to Google
-            const sessionRes = await fetch('/api/google/upload/session', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                name: f.name,
-                mimeType: f.type || 'application/octet-stream',
-                size: f.size,
-                accountId: targetAccount.id,
-                parentExternalId: targetFolderExternalId,
-              }),
-            })
-
-            if (sessionRes.ok) {
-              const { uploadUrl } = (await sessionRes.json()) as { uploadUrl?: string }
-              if (uploadUrl) {
-                const created = await new Promise<{
-                  id: string
-                  name?: string
-                  mimeType?: string
-                  webViewLink?: string
-                } | null>((resolve, reject) => {
-                  const xhr = new XMLHttpRequest()
-                  activeUploadXhrsRef.current.set(upId, xhr)
-                  xhr.open('PUT', uploadUrl)
-                  xhr.setRequestHeader('Content-Type', f.type || 'application/octet-stream')
-                  xhr.upload.onprogress = (ev) => {
-                    if (ev.lengthComputable) {
-                      updateProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)))
-                    }
-                  }
-                  xhr.onload = () => {
-                    if (xhr.status >= 200 && xhr.status < 300) {
-                      try {
-                        resolve(JSON.parse(xhr.responseText))
-                      } catch {
-                        resolve(null)
-                      }
-                    } else {
-                      reject(new Error(`HTTP ${xhr.status}`))
-                    }
-                  }
-                  xhr.onabort = () => reject(new DOMException('Upload aborted', 'AbortError'))
-                  xhr.onerror = () => reject(new Error('Direct CORS upload failed'))
-                  xhr.send(f)
-                })
-                setUploads((prev) => prev.filter((u) => u.id !== upId))
-                if (created) appendUploadedOptimistically(created)
-                showToast(
-                  poolMode === 'unified'
-                    ? `Uploaded "${f.name}" to Unified Bucket`
-                    : `Uploaded "${f.name}" directly to ${targetAccount.email}`,
-                )
-                return
-              }
-            }
-
-            // 3. Final fallback: Server multipart upload via XHR for real byte progress
-            const form = new FormData()
-            form.append('file', f)
-            form.append('accountId', targetAccount.id)
-            if (targetFolderExternalId) {
-              form.append('parentExternalId', targetFolderExternalId)
-            }
-            const resJson = await new Promise<{
-              file?: { id: string; name?: string; mimeType?: string; webViewLink?: string }
-            }>((resolve, reject) => {
-              const xhr = new XMLHttpRequest()
-              activeUploadXhrsRef.current.set(upId, xhr)
-              xhr.open('POST', '/api/google/upload')
-              xhr.upload.onprogress = (ev) => {
-                if (ev.lengthComputable) {
-                  updateProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)))
-                }
-              }
-              xhr.onload = () => {
-                if (xhr.status >= 200 && xhr.status < 300) {
-                  try {
-                    resolve(JSON.parse(xhr.responseText))
-                  } catch {
-                    resolve({})
-                  }
-                } else {
-                  reject(new Error(`HTTP ${xhr.status}`))
-                }
-              }
-              xhr.onabort = () => reject(new DOMException('Upload aborted', 'AbortError'))
-              xhr.onerror = () => reject(new Error('Server multipart upload failed'))
-              xhr.send(form)
-            })
-            setUploads((prev) => prev.filter((u) => u.id !== upId))
-            if (resJson.file) appendUploadedOptimistically(resJson.file)
-            showToast(
-              poolMode === 'unified'
-                ? `Uploaded "${f.name}" to Unified Bucket`
-                : `Uploaded "${f.name}" to ${targetAccount.email}`,
-            )
-          } catch (err) {
-            setUploads((prev) => prev.filter((u) => u.id !== upId))
-            if (!(err instanceof DOMException && err.name === 'AbortError')) {
-              showToast(`Failed to upload "${f.name}"`)
-            }
-          } finally {
-            activeUploadXhrsRef.current.delete(upId)
-          }
+        await runWithConcurrency(selectedFiles, 3, async (f, idx) => {
+          await executeSingleLiveUpload({
+            upId: uploadItems[idx].id,
+            blob: f,
+            fileName: f.name,
+            mimeType: f.type || 'application/octet-stream',
+            sizeBytes: f.size,
+            targetAccount,
+            resolvedFolderId,
+            targetFolderExternalId,
+          })
         })
         void syncLiveGoogleWorkspace()
         return
@@ -1082,7 +1273,7 @@ export function useDriveWorkspace() {
     [
       accounts,
       createFolderRecord,
-      directTokens,
+      executeSingleLiveUpload,
       folders,
       poolMode,
       showToast,
@@ -1096,6 +1287,7 @@ export function useDriveWorkspace() {
       activeUploadXhrsRef.current.delete(uploadId)
       activeXhr.abort()
     }
+    void removePendingUpload(uploadId)
     setUploads((prev) => {
       const target = prev.find((u) => u.id === uploadId)
       if (target?.previewUrl?.startsWith('blob:')) {

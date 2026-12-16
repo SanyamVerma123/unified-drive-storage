@@ -837,7 +837,9 @@ export function LibraryHomeView({
                     </p>
                     <p className="glass-muted mt-0.5 truncate text-[10px]">
                       {item.paused
-                        ? 'Paused'
+                        ? item.isLive
+                          ? 'Interrupted — re-select file to resume'
+                          : 'Paused'
                         : item.isLive && item.progress === 0
                           ? `Starting upload to ${item.accountEmail}...`
                           : item.isLive && item.progress >= 99
