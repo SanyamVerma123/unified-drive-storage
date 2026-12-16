@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
-  fetchDriveThumbnail,
-  parseShareToken,
-  resolveShareAccessToken,
-  verifyItemInsideSharedTree,
-} from '@/lib/google-drive'
+  decryptPayloadEdge,
+  fetchDriveThumbnailEdge,
+  refreshGoogleAccessTokenEdge,
+  verifyItemInsideSharedTreeEdge,
+  type EdgeShareGrantPayload,
+} from '@/lib/edge-crypto'
+
+export const runtime = 'edge'
 
 const GOOGLE_EXPORT_MAP: Record<string, { mimeType: string; ext: string }> = {
   'application/vnd.google-apps.document': { mimeType: 'application/pdf', ext: '.pdf' },
@@ -25,12 +28,24 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Missing token or fileId' }, { status: 400 })
   }
 
-  const grant = parseShareToken(token)
-  if (!grant) {
+  const decoded = await decryptPayloadEdge(token)
+  if (!decoded) {
     return NextResponse.json({ error: 'Invalid or expired share link' }, { status: 403 })
   }
 
-  const accessToken = await resolveShareAccessToken(grant)
+  const grant = JSON.parse(decoded) as EdgeShareGrantPayload
+  if (grant.v !== 1 || !grant.itemId || Date.now() > grant.exp) {
+    return NextResponse.json({ error: 'Invalid or expired share link' }, { status: 403 })
+  }
+
+  let accessToken: string | null = null
+  if (grant.rt) {
+    const refreshed = await refreshGoogleAccessTokenEdge(grant.rt)
+    accessToken = refreshed?.accessToken ?? grant.at ?? null
+  } else {
+    accessToken = grant.at ?? null
+  }
+
   if (!accessToken) {
     return NextResponse.json({ error: 'Share authorization failed' }, { status: 403 })
   }
@@ -41,20 +56,20 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Access denied' }, { status: 403 })
     }
   } else {
-    const check = await verifyItemInsideSharedTree(accessToken, grant.itemId, fileId)
-    if (!check.ok) {
+    const inside = await verifyItemInsideSharedTreeEdge(accessToken, grant.itemId, fileId)
+    if (!inside) {
       return NextResponse.json({ error: 'Access restricted to shared folder' }, { status: 403 })
     }
   }
 
   if (thumb) {
-    const thumbnail = await fetchDriveThumbnail(accessToken, fileId)
+    const thumbnail = await fetchDriveThumbnailEdge(accessToken, fileId)
     if (thumbnail?.body) {
       return new NextResponse(thumbnail.body, {
         status: 200,
         headers: {
           'Content-Type': thumbnail.contentType,
-          'Cache-Control': 'private, max-age=300',
+          'Cache-Control': 'private, max-age=3600, stale-while-revalidate=86400',
         },
       })
     }
@@ -93,6 +108,9 @@ export async function GET(request: NextRequest) {
   if (contentRange) responseHeaders.set('Content-Range', contentRange)
   const acceptRanges = upstream.headers.get('accept-ranges')
   if (acceptRanges) responseHeaders.set('Accept-Ranges', acceptRanges)
+  if (!download && !range) {
+    responseHeaders.set('Cache-Control', 'private, max-age=1800, stale-while-revalidate=86400')
+  }
 
   const outName =
     exportTarget && !fileName.endsWith(exportTarget.ext)

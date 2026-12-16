@@ -230,6 +230,7 @@ export default function HomePage() {
           poolMode={ws.poolMode}
           folderPath={ws.previewFolderPath}
           mediaSiblings={ws.previewMediaSiblings}
+          directTokens={ws.directTokens}
           onClose={() => ws.setPreviewFileId(null)}
           onSelectFile={(id) => ws.setPreviewFileId(id)}
           onShareFile={ws.handleShareFile}

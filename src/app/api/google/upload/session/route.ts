@@ -34,17 +34,27 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'No Google Drive accounts connected' }, { status: 400 })
   }
 
+  const explicitMatch = body.accountId ? stored.find((a) => a.id === body.accountId) : undefined
   let cookieNeedsUpdate = false
-  const refreshedAccounts = await Promise.all(
-    stored.map(async (acc) => {
-      const { account: fresh, refreshed } = await ensureFreshAccessToken(acc)
-      if (refreshed) cookieNeedsUpdate = true
-      return fresh
-    }),
-  )
+  let refreshedAccounts = [...stored]
+  let target = explicitMatch
 
-  let target = refreshedAccounts.find((a) => a.id === body.accountId)
-  if (!target) {
+  if (explicitMatch) {
+    const idx = stored.findIndex((a) => a.id === explicitMatch.id)
+    const { account: fresh, refreshed } = await ensureFreshAccessToken(explicitMatch)
+    if (refreshed) {
+      refreshedAccounts[idx] = fresh
+      cookieNeedsUpdate = true
+    }
+    target = fresh
+  } else {
+    refreshedAccounts = await Promise.all(
+      stored.map(async (acc) => {
+        const { account: fresh, refreshed } = await ensureFreshAccessToken(acc)
+        if (refreshed) cookieNeedsUpdate = true
+        return fresh
+      }),
+    )
     let maxFreeBytes = -1
     const quotaChecks = await Promise.allSettled(
       refreshedAccounts.map(async (acc) => {

@@ -478,3 +478,120 @@ export async function fetchGoogleDriveFiles(accessToken: string): Promise<Google
   const json = (await res.json()) as { files?: GoogleRawDriveItem[] }
   return json.files ?? []
 }
+
+function formatDriveRelativeTime(isoDate?: string): string {
+  if (!isoDate) return 'Recently'
+  const diffMs = Date.now() - new Date(isoDate).getTime()
+  const mins = Math.max(1, Math.round(diffMs / 60_000))
+  if (mins < 60) return `${mins}m ago`
+  const hours = Math.round(mins / 60)
+  if (hours < 24) return `${hours}h ago`
+  const days = Math.round(hours / 24)
+  return `${days}d ago`
+}
+
+function formatDriveByteSize(bytesStr?: string): { sizeMb: number; sizeLabel: string } {
+  const bytes = Number(bytesStr ?? 0)
+  if (!bytes || Number.isNaN(bytes)) return { sizeMb: 0.2, sizeLabel: 'Cloud Doc' }
+  const mb = bytes / (1024 * 1024)
+  if (mb < 1) {
+    return {
+      sizeMb: Number(mb.toFixed(2)),
+      sizeLabel: `${Math.max(1, Math.round(bytes / 1024))} KB`,
+    }
+  }
+  if (mb >= 1024) {
+    return { sizeMb: Number(mb.toFixed(1)), sizeLabel: `${(mb / 1024).toFixed(2)} GB` }
+  }
+  return { sizeMb: Number(mb.toFixed(1)), sizeLabel: `${mb.toFixed(1)} MB` }
+}
+
+function inferDriveKind(
+  mimeType: string,
+  name: string,
+): 'PDF' | 'Photos' | 'Vectors' | 'Notes' | 'Video' {
+  const lower = name.toLowerCase()
+  if (mimeType === 'application/pdf' || lower.endsWith('.pdf')) return 'PDF'
+  if (mimeType.startsWith('video/') || /\.(mp4|mov|webm|mkv|avi)$/i.test(lower)) return 'Video'
+  if (mimeType === 'image/svg+xml' || /\.(svg|ai|eps|fig)$/i.test(lower)) return 'Vectors'
+  if (mimeType.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|avif|heic)$/i.test(lower)) {
+    return 'Photos'
+  }
+  return 'Notes'
+}
+
+export function mapGoogleItemsForAccount(
+  items: GoogleRawDriveItem[],
+  acc: StoredGoogleAccount,
+  accIndex: number,
+): { folders: Record<string, unknown>[]; files: Record<string, unknown>[] } {
+  const accents = ['pink', 'purple', 'blue', 'peach', 'emerald'] as const
+  const folderIdsInDrive = new Set(
+    items
+      .filter((item) => item.mimeType === 'application/vnd.google-apps.folder')
+      .map((item) => item.id),
+  )
+
+  const folders: Record<string, unknown>[] = []
+  const files: Record<string, unknown>[] = []
+
+  items.forEach((item, itemIdx) => {
+    const isFolder = item.mimeType === 'application/vnd.google-apps.folder'
+    const rawParent = item.parents?.[0]
+    const parentFolderId =
+      rawParent && folderIdsInDrive.has(rawParent) ? `gf-${acc.id}-${rawParent}` : null
+
+    if (isFolder) {
+      folders.push({
+        id: `gf-${acc.id}-${item.id}`,
+        externalId: item.id,
+        parentId: parentFolderId,
+        name: item.name,
+        accountId: acc.id,
+        accent: accents[(accIndex + itemIdx) % accents.length],
+        collaborators: ['ME'],
+        starred: Boolean(item.starred),
+        updatedAgo: formatDriveRelativeTime(item.modifiedTime),
+        previewTypes: ['PDF', 'Photos', 'Notes'],
+        isLiveGoogleItem: true,
+        webViewLink: item.webViewLink,
+      })
+      return
+    }
+
+    const kind = inferDriveKind(item.mimeType, item.name)
+    const { sizeMb, sizeLabel } = formatDriveByteSize(item.size)
+    const ownerName = item.owners?.[0]?.displayName || acc.label
+    const contentProxyUrl = `/api/google/content?accountId=${encodeURIComponent(acc.id)}&fileId=${encodeURIComponent(item.id)}&mimeType=${encodeURIComponent(item.mimeType)}&name=${encodeURIComponent(item.name)}`
+
+    files.push({
+      id: `gfil-${acc.id}-${item.id}`,
+      externalId: item.id,
+      folderId: parentFolderId ?? `root-${acc.id}`,
+      accountId: acc.id,
+      name: item.name,
+      kind,
+      mimeType: item.mimeType,
+      sizeMb,
+      sizeLabel,
+      uploadedAgo: formatDriveRelativeTime(item.modifiedTime),
+      uploadedOrder: item.modifiedTime ? new Date(item.modifiedTime).getTime() : Date.now(),
+      openedCount: 1,
+      owner: ownerName,
+      ownerInitials: ownerName.slice(0, 2).toUpperCase(),
+      ownerColor: acc.color,
+      starred: Boolean(item.starred),
+      shared: Boolean(item.shared),
+      summary: `Synced live from ${acc.email} (${item.mimeType})`,
+      previewUrl: contentProxyUrl,
+      webViewLink: item.webViewLink,
+      thumbnailUrl:
+        item.thumbnailLink || kind === 'Photos' || kind === 'Video' || kind === 'PDF'
+          ? `${contentProxyUrl}&thumb=1`
+          : undefined,
+      isLiveGoogleItem: true,
+    })
+  })
+
+  return { folders, files }
+}

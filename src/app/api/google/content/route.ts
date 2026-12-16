@@ -1,12 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
-  ensureFreshAccessToken,
-  fetchDriveThumbnail,
-  isGoogleOAuthConfigured,
-  parseExternalOpenToken,
-  readStoredGoogleAccounts,
-  resolveShareAccessToken,
-} from '@/lib/google-drive'
+  decryptPayloadEdge,
+  fetchDriveThumbnailEdge,
+  GOOGLE_ACCOUNTS_COOKIE_EDGE,
+  refreshGoogleAccessTokenEdge,
+  resolveEdgeAccountAccessToken,
+  type EdgeExternalOpenGrant,
+  type EdgeStoredGoogleAccount,
+} from '@/lib/edge-crypto'
+
+export const runtime = 'edge'
 
 const GOOGLE_EXPORT_MAP: Record<string, { mimeType: string; ext: string }> = {
   'application/vnd.google-apps.document': { mimeType: 'application/pdf', ext: '.pdf' },
@@ -16,7 +19,7 @@ const GOOGLE_EXPORT_MAP: Record<string, { mimeType: string; ext: string }> = {
 }
 
 export async function GET(request: NextRequest) {
-  if (!isGoogleOAuthConfigured()) {
+  if (!process.env.GOOGLE_CLIENT_ID?.trim() || !process.env.GOOGLE_CLIENT_SECRET?.trim()) {
     return NextResponse.json({ error: 'Google OAuth is not configured' }, { status: 503 })
   }
 
@@ -30,36 +33,37 @@ export async function GET(request: NextRequest) {
 
   let accessToken: string | null = null
   if (extGrantToken) {
-    const grant = parseExternalOpenToken(extGrantToken)
-    if (!grant) {
+    const raw = await decryptPayloadEdge(extGrantToken)
+    if (!raw) {
+      return NextResponse.json({ error: 'External open link expired' }, { status: 403 })
+    }
+    const grant = JSON.parse(raw) as EdgeExternalOpenGrant
+    if (grant.v !== 1 || !grant.fileId || Date.now() > grant.exp) {
       return NextResponse.json({ error: 'External open link expired' }, { status: 403 })
     }
     fileId = grant.fileId
     mimeType = grant.mimeType || mimeType
     fileName = grant.name || fileName
-    accessToken = await resolveShareAccessToken({
-      v: 1,
-      kind: 'file',
-      itemId: grant.fileId,
-      name: grant.name,
-      ownerLabel: 'Owner',
-      rt: grant.rt,
-      at: grant.at,
-      exp: grant.exp,
-    })
+    if (grant.rt) {
+      const refreshed = await refreshGoogleAccessTokenEdge(grant.rt)
+      accessToken = refreshed?.accessToken ?? grant.at ?? null
+    } else {
+      accessToken = grant.at ?? null
+    }
   } else {
     if (!accountId || !fileId) {
       return NextResponse.json({ error: 'accountId and fileId are required' }, { status: 400 })
     }
 
-    const stored = await readStoredGoogleAccounts()
-    const account = stored.find((a) => a.id === accountId)
+    const cookieRaw = request.cookies.get(GOOGLE_ACCOUNTS_COOKIE_EDGE)?.value
+    const decoded = cookieRaw ? await decryptPayloadEdge(cookieRaw) : null
+    const stored = decoded ? (JSON.parse(decoded) as EdgeStoredGoogleAccount[]) : []
+    const account = Array.isArray(stored) ? stored.find((a) => a.id === accountId) : undefined
     if (!account) {
       return NextResponse.json({ error: 'Connected Google account not found' }, { status: 404 })
     }
 
-    const { account: fresh } = await ensureFreshAccessToken(account)
-    accessToken = fresh.accessToken
+    accessToken = await resolveEdgeAccountAccessToken(account)
   }
 
   if (!accessToken || !fileId) {
@@ -67,13 +71,13 @@ export async function GET(request: NextRequest) {
   }
 
   if (thumb) {
-    const thumbnail = await fetchDriveThumbnail(accessToken, fileId)
+    const thumbnail = await fetchDriveThumbnailEdge(accessToken, fileId)
     if (thumbnail?.body) {
       return new NextResponse(thumbnail.body, {
         status: 200,
         headers: {
           'Content-Type': thumbnail.contentType,
-          'Cache-Control': 'private, max-age=300',
+          'Cache-Control': 'private, max-age=3600, stale-while-revalidate=86400',
         },
       })
     }
@@ -110,6 +114,9 @@ export async function GET(request: NextRequest) {
   if (contentRange) responseHeaders.set('Content-Range', contentRange)
   const acceptRanges = upstream.headers.get('accept-ranges')
   if (acceptRanges) responseHeaders.set('Accept-Ranges', acceptRanges)
+  if (!download && !range) {
+    responseHeaders.set('Cache-Control', 'private, max-age=1800, stale-while-revalidate=86400')
+  }
 
   const outName =
     exportTarget && !fileName.endsWith(exportTarget.ext)

@@ -17,6 +17,12 @@ import {
 } from './drive-data'
 import { FilePocketThumb, GoogleDriveMark, UiIcon } from './drive-icons'
 import {
+  fetchFastMediaBlobUrl,
+  getCachedMediaUrl,
+  prefetchAdjacentMedia,
+  type DirectAccountToken,
+} from './fast-drive-client'
+import {
   ANDROID_APK_DOWNLOAD_URL,
   ANDROID_APK_RELEASE_URL,
   isNativeAndroidApp,
@@ -89,6 +95,7 @@ export function FilePreviewModal({
   poolMode,
   folderPath,
   mediaSiblings,
+  directTokens,
   readOnly = false,
   onClose,
   onSelectFile,
@@ -105,6 +112,7 @@ export function FilePreviewModal({
   poolMode: PoolMode
   folderPath: DriveFolder[]
   mediaSiblings?: DriveFile[]
+  directTokens?: Record<string, DirectAccountToken>
   readOnly?: boolean
   onClose: () => void
   onSelectFile?: (fileId: string) => void
@@ -124,6 +132,7 @@ export function FilePreviewModal({
   const [isEditingName, setIsEditingName] = useState(false)
   const [draftName, setDraftName] = useState(file.name)
   const [copiedCode, setCopiedCode] = useState(false)
+  const [fastMediaUrl, setFastMediaUrl] = useState<string | null>(null)
   const touchStartRef = useRef<{ x: number; y: number } | null>(null)
 
   useEffect(() => {
@@ -155,6 +164,40 @@ export function FilePreviewModal({
     siblings.length > 1 &&
     currentMediaIdx >= 0 &&
     Boolean(onSelectFile)
+
+  // Direct Google CDN media read + Blob LRU cache + adjacent swipe preloading
+  useEffect(() => {
+    let cancelled = false
+    const cacheKey = `${file.accountId}:${file.externalId || file.id}:${file.mimeType || ''}`
+    const cached = getCachedMediaUrl(cacheKey)
+    setFastMediaUrl(cached)
+
+    if (isMediaGallery) {
+      prefetchAdjacentMedia(siblings, currentMediaIdx, directTokens)
+    }
+
+    const canFetchDirectBlob =
+      (viewerFormat === 'image' ||
+        viewerFormat === 'vector' ||
+        viewerFormat === 'audio' ||
+        viewerFormat === 'pdf' ||
+        viewerFormat === 'slides') &&
+      file.sizeMb <= 25
+
+    if (!canFetchDirectBlob || cached) return
+
+    void fetchFastMediaBlobUrl(file, directTokens).then((resolved) => {
+      if (!cancelled && resolved) {
+        setFastMediaUrl(resolved)
+      }
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [currentMediaIdx, directTokens, file, isMediaGallery, siblings, viewerFormat])
+
+  const activePreviewUrl = fastMediaUrl || file.previewUrl
 
   const goPrevMedia = () => {
     if (!isMediaGallery || !onSelectFile) return
@@ -211,10 +254,14 @@ export function FilePreviewModal({
     }
   }
 
-  const handleDownload = () => {
-    if (file.previewUrl) {
+  const handleDownload = async () => {
+    const directBlob = await fetchFastMediaBlobUrl(file, directTokens)
+    const downloadHref =
+      directBlob ||
+      (file.isLiveGoogleItem && file.previewUrl ? `${file.previewUrl}&download=1` : file.previewUrl)
+    if (downloadHref) {
       const a = document.createElement('a')
-      a.href = file.isLiveGoogleItem ? `${file.previewUrl}&download=1` : file.previewUrl
+      a.href = downloadHref
       a.download = file.name
       document.body.appendChild(a)
       a.click()
@@ -501,11 +548,11 @@ export function FilePreviewModal({
                   {file.dimensions ?? (file.mimeType || 'Image Asset')}
                 </span>
               </div>
-              {file.previewUrl ? (
+              {activePreviewUrl ? (
                 <div className="relative z-10 my-5 flex flex-1 items-center justify-center overflow-hidden rounded-[18px] border border-white/40 bg-black/20 p-2">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={file.previewUrl}
+                    src={activePreviewUrl}
                     alt={file.name}
                     className="max-h-[360px] w-auto max-w-full rounded-xl object-contain shadow-lg"
                   />
@@ -616,8 +663,8 @@ export function FilePreviewModal({
                   <UiIcon name="play" size={24} filled />
                 </span>
                 <p className="text-center font-serif text-xl">{displayTitle}</p>
-                {file.previewUrl ? (
-                  <audio src={file.previewUrl} controls className="w-full max-w-md" />
+                {activePreviewUrl ? (
+                  <audio src={activePreviewUrl} controls className="w-full max-w-md" />
                 ) : (
                   <p className="text-xs text-white/75">Audio stream ready across pooled Drive</p>
                 )}
@@ -750,10 +797,10 @@ export function FilePreviewModal({
                 <span className="text-[11px] glass-muted">SVG / Bezier Paths</span>
               </div>
               <div className="my-5 flex items-center justify-center rounded-[18px] border border-white/65 bg-white/85 p-6">
-                {file.previewUrl ? (
+                {activePreviewUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
-                    src={file.previewUrl}
+                    src={activePreviewUrl}
                     alt={file.name}
                     className="max-h-[280px] w-auto max-w-full object-contain"
                   />
@@ -858,10 +905,10 @@ export function FilePreviewModal({
                   </div>
                 )}
               </div>
-              {file.previewUrl ? (
+              {activePreviewUrl ? (
                 <iframe
                   title={file.name}
-                  src={file.previewUrl}
+                  src={activePreviewUrl}
                   className="my-4 h-[380px] w-full rounded-[18px] border border-white/60 bg-white"
                 />
               ) : (
