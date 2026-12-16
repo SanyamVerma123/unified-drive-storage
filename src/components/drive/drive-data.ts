@@ -100,6 +100,7 @@ export interface UploadingItem {
   progress: number
   ringColor: 'orange' | 'purple'
   paused?: boolean
+  isLive?: boolean
   mimeType?: string
   previewUrl?: string
   textContent?: string

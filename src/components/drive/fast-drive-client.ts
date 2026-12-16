@@ -148,11 +148,13 @@ export async function uploadDirectToGoogleDrive({
   accessToken,
   parentExternalId,
   onProgress,
+  onXhr,
 }: {
   file: File
   accessToken: string
   parentExternalId?: string
   onProgress: (pct: number) => void
+  onXhr?: (xhr: XMLHttpRequest) => void
 }): Promise<UploadedGoogleFileResult> {
   const mimeType = file.type || 'application/octet-stream'
   const metadata: Record<string, unknown> = {
@@ -172,6 +174,7 @@ export async function uploadDirectToGoogleDrive({
 
     return new Promise<UploadedGoogleFileResult>((resolve, reject) => {
       const xhr = new XMLHttpRequest()
+      onXhr?.(xhr)
       xhr.open(
         'POST',
         'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size,modifiedTime,webViewLink',
@@ -194,6 +197,7 @@ export async function uploadDirectToGoogleDrive({
           reject(new Error(`Direct multipart HTTP ${xhr.status}`))
         }
       }
+      xhr.onabort = () => reject(new DOMException('Upload aborted', 'AbortError'))
       xhr.onerror = () => reject(new Error('Direct multipart network error'))
       xhr.send(bodyBlob)
     })
@@ -225,6 +229,7 @@ export async function uploadDirectToGoogleDrive({
 
   return new Promise<UploadedGoogleFileResult>((resolve, reject) => {
     const xhr = new XMLHttpRequest()
+    onXhr?.(xhr)
     xhr.open('PUT', uploadUrl)
     xhr.setRequestHeader('Content-Type', mimeType)
     xhr.upload.onprogress = (ev) => {
@@ -243,6 +248,7 @@ export async function uploadDirectToGoogleDrive({
         reject(new Error(`Direct resumable PUT HTTP ${xhr.status}`))
       }
     }
+    xhr.onabort = () => reject(new DOMException('Upload aborted', 'AbortError'))
     xhr.onerror = () => reject(new Error('Direct resumable network error'))
     xhr.send(file)
   })

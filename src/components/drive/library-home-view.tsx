@@ -48,11 +48,13 @@ function UploadRing({
   progress,
   ringColor,
   paused,
+  isLive,
   onToggle,
 }: {
   progress: number
   ringColor: 'orange' | 'purple'
   paused?: boolean
+  isLive?: boolean
   onToggle: () => void
 }) {
   const radius = 14
@@ -60,14 +62,8 @@ function UploadRing({
   const offset = circumference - (progress / 100) * circumference
   const stroke = ringColor === 'orange' ? '#e87948' : '#9333ea'
 
-  return (
-    <button
-      type="button"
-      onClick={onToggle}
-      aria-label={paused ? 'Resume upload' : 'Pause upload'}
-      title={paused ? 'Resume upload' : 'Pause upload'}
-      className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition hover:scale-105"
-    >
+  const svgContent = (
+    <>
       <svg width="36" height="36" viewBox="0 0 36 36" className="-rotate-90" aria-hidden="true">
         <circle
           cx="18"
@@ -90,7 +86,34 @@ function UploadRing({
           className="upload-ring-circle"
         />
       </svg>
-      <UiIcon name={paused ? 'play' : 'pause'} size={11} className="glass-accent-text absolute" />
+      {isLive ? (
+        <span className="glass-accent-text absolute text-[9px] font-bold">{progress}</span>
+      ) : (
+        <UiIcon name={paused ? 'play' : 'pause'} size={11} className="glass-accent-text absolute" />
+      )}
+    </>
+  )
+
+  if (isLive) {
+    return (
+      <div
+        aria-label={`Upload progress ${progress}%`}
+        className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
+      >
+        {svgContent}
+      </div>
+    )
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-label={paused ? 'Resume upload' : 'Pause upload'}
+      title={paused ? 'Resume upload' : 'Pause upload'}
+      className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition hover:scale-105"
+    >
+      {svgContent}
     </button>
   )
 }
@@ -813,13 +836,20 @@ export function LibraryHomeView({
                       {item.kind} • {item.sizeLabel} • {item.progress}%
                     </p>
                     <p className="glass-muted mt-0.5 truncate text-[10px]">
-                      {item.paused ? 'Paused' : `Uploading to ${item.accountEmail}...`}
+                      {item.paused
+                        ? 'Paused'
+                        : item.isLive && item.progress === 0
+                          ? `Starting upload to ${item.accountEmail}...`
+                          : item.isLive && item.progress >= 99
+                            ? `Finalizing in ${item.accountEmail}...`
+                            : `Uploading to ${item.accountEmail}...`}
                     </p>
                   </div>
                   <UploadRing
                     progress={item.progress}
                     ringColor={item.ringColor}
                     paused={item.paused}
+                    isLive={item.isLive}
                     onToggle={() => onToggleUploadPause(item.id)}
                   />
                   <button

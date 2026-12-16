@@ -87,6 +87,7 @@ export function useDriveWorkspace() {
 
   const toastTimerRef = useRef<number | null>(null)
   const completedUploadIdsRef = useRef<Set<string>>(new Set())
+  const activeUploadXhrsRef = useRef<Map<string, XMLHttpRequest>>(new Map())
 
   const dismissToast = useCallback(() => {
     if (toastTimerRef.current !== null) {
@@ -201,9 +202,11 @@ export function useDriveWorkspace() {
     }
   }, [showToast, syncLiveGoogleWorkspace])
 
-  // Smooth animated upload queue engine (advances unpaused items & lands completed files)
+  // Local offline-only upload simulator (strictly excludes live Google OAuth transfers)
   useEffect(() => {
-    const hasActive = uploads.some((u) => !u.paused && u.progress < 100)
+    const hasActive = uploads.some(
+      (u) => !u.isLive && !u.id.startsWith('up-live-') && !u.paused && u.progress < 100,
+    )
     if (!hasActive) return
 
     const timer = window.setInterval(() => {
@@ -211,7 +214,7 @@ export function useDriveWorkspace() {
       setUploads((prev) => {
         const next: UploadingItem[] = []
         for (const item of prev) {
-          if (item.paused) {
+          if (item.isLive || item.id.startsWith('up-live-') || item.paused) {
             next.push(item)
             continue
           }
@@ -831,9 +834,10 @@ export function useDriveWorkspace() {
             accountEmail: poolMode === 'unified' ? 'Unified Bucket' : targetAccount.email,
             accountId: targetAccount.id,
             folderId: resolvedFolderId,
-            progress: 4,
+            progress: 0,
             ringColor: idx % 2 === 0 ? 'orange' : 'purple',
-            paused: true,
+            paused: false,
+            isLive: true,
             mimeType: f.type || 'application/octet-stream',
           }
         })
@@ -903,6 +907,7 @@ export function useDriveWorkspace() {
                   accessToken: directAccessToken,
                   parentExternalId: targetFolderExternalId,
                   onProgress: updateProgress,
+                  onXhr: (xhr) => activeUploadXhrsRef.current.set(upId, xhr),
                 })
                 setUploads((prev) => prev.filter((u) => u.id !== upId))
                 appendUploadedOptimistically(created)
@@ -912,7 +917,9 @@ export function useDriveWorkspace() {
                     : `Uploaded "${f.name}" directly to ${targetAccount.email}`,
                 )
                 return
-              } catch {
+              } catch (err) {
+                if (err instanceof DOMException && err.name === 'AbortError') throw err
+                updateProgress(0)
                 // Fall back to server-minted resumable session below
               }
             }
@@ -940,6 +947,7 @@ export function useDriveWorkspace() {
                   webViewLink?: string
                 } | null>((resolve, reject) => {
                   const xhr = new XMLHttpRequest()
+                  activeUploadXhrsRef.current.set(upId, xhr)
                   xhr.open('PUT', uploadUrl)
                   xhr.setRequestHeader('Content-Type', f.type || 'application/octet-stream')
                   xhr.upload.onprogress = (ev) => {
@@ -958,6 +966,7 @@ export function useDriveWorkspace() {
                       reject(new Error(`HTTP ${xhr.status}`))
                     }
                   }
+                  xhr.onabort = () => reject(new DOMException('Upload aborted', 'AbortError'))
                   xhr.onerror = () => reject(new Error('Direct CORS upload failed'))
                   xhr.send(f)
                 })
@@ -972,31 +981,53 @@ export function useDriveWorkspace() {
               }
             }
 
-            // 3. Final fallback: Server multipart upload
+            // 3. Final fallback: Server multipart upload via XHR for real byte progress
             const form = new FormData()
             form.append('file', f)
             form.append('accountId', targetAccount.id)
             if (targetFolderExternalId) {
               form.append('parentExternalId', targetFolderExternalId)
             }
-            const res = await fetch('/api/google/upload', { method: 'POST', body: form })
-            setUploads((prev) => prev.filter((u) => u.id !== upId))
-            if (res.ok) {
-              const resJson = (await res.json()) as {
-                file?: { id: string; name?: string; mimeType?: string; webViewLink?: string }
+            const resJson = await new Promise<{
+              file?: { id: string; name?: string; mimeType?: string; webViewLink?: string }
+            }>((resolve, reject) => {
+              const xhr = new XMLHttpRequest()
+              activeUploadXhrsRef.current.set(upId, xhr)
+              xhr.open('POST', '/api/google/upload')
+              xhr.upload.onprogress = (ev) => {
+                if (ev.lengthComputable) {
+                  updateProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)))
+                }
               }
-              if (resJson.file) appendUploadedOptimistically(resJson.file)
-              showToast(
-                poolMode === 'unified'
-                  ? `Uploaded "${f.name}" to Unified Bucket`
-                  : `Uploaded "${f.name}" to ${targetAccount.email}`,
-              )
-            } else {
+              xhr.onload = () => {
+                if (xhr.status >= 200 && xhr.status < 300) {
+                  try {
+                    resolve(JSON.parse(xhr.responseText))
+                  } catch {
+                    resolve({})
+                  }
+                } else {
+                  reject(new Error(`HTTP ${xhr.status}`))
+                }
+              }
+              xhr.onabort = () => reject(new DOMException('Upload aborted', 'AbortError'))
+              xhr.onerror = () => reject(new Error('Server multipart upload failed'))
+              xhr.send(form)
+            })
+            setUploads((prev) => prev.filter((u) => u.id !== upId))
+            if (resJson.file) appendUploadedOptimistically(resJson.file)
+            showToast(
+              poolMode === 'unified'
+                ? `Uploaded "${f.name}" to Unified Bucket`
+                : `Uploaded "${f.name}" to ${targetAccount.email}`,
+            )
+          } catch (err) {
+            setUploads((prev) => prev.filter((u) => u.id !== upId))
+            if (!(err instanceof DOMException && err.name === 'AbortError')) {
               showToast(`Failed to upload "${f.name}"`)
             }
-          } catch {
-            setUploads((prev) => prev.filter((u) => u.id !== upId))
-            showToast(`Failed to upload "${f.name}"`)
+          } finally {
+            activeUploadXhrsRef.current.delete(upId)
           }
         })
         void syncLiveGoogleWorkspace()
@@ -1048,10 +1079,23 @@ export function useDriveWorkspace() {
           : `Uploading ${queued.length} files to ${poolMode === 'unified' ? 'Unified Bucket' : targetAccount.email}`,
       )
     },
-    [accounts, createFolderRecord, folders, poolMode, showToast, syncLiveGoogleWorkspace],
+    [
+      accounts,
+      createFolderRecord,
+      directTokens,
+      folders,
+      poolMode,
+      showToast,
+      syncLiveGoogleWorkspace,
+    ],
   )
 
   const handleCancelUpload = useCallback((uploadId: string) => {
+    const activeXhr = activeUploadXhrsRef.current.get(uploadId)
+    if (activeXhr) {
+      activeUploadXhrsRef.current.delete(uploadId)
+      activeXhr.abort()
+    }
     setUploads((prev) => {
       const target = prev.find((u) => u.id === uploadId)
       if (target?.previewUrl?.startsWith('blob:')) {
@@ -1135,7 +1179,11 @@ export function useDriveWorkspace() {
 
   const handleToggleUploadPause = useCallback((uploadId: string) => {
     setUploads((prev) =>
-      prev.map((item) => (item.id === uploadId ? { ...item, paused: !item.paused } : item)),
+      prev.map((item) =>
+        item.id === uploadId && !item.isLive && !item.id.startsWith('up-live-')
+          ? { ...item, paused: !item.paused }
+          : item,
+      ),
     )
   }, [])
 
