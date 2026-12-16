@@ -1,3 +1,9 @@
+export const ANDROID_APK_DOWNLOAD_URL =
+  'https://github.com/SanyamVerma123/unified-drive-storage/releases/download/apk-latest/UnifiedDrive-mobile.apk'
+
+export const ANDROID_APK_RELEASE_URL =
+  'https://github.com/SanyamVerma123/unified-drive-storage/releases/tag/apk-latest'
+
 export interface UnifiedNativeBridge {
   isAndroidApk?: () => boolean
   openAuthTab?: (url: string) => void

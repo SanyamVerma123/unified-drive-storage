@@ -4,7 +4,11 @@ import Link from 'next/link'
 import React, { useState } from 'react'
 import { GLASS_THEMES, type DriveAccount, type GlassThemeId } from './drive-data'
 import { GoogleDriveMark, UiIcon } from './drive-icons'
-import { isNativeAndroidApp } from './mobile-bridge'
+import {
+  ANDROID_APK_DOWNLOAD_URL,
+  ANDROID_APK_RELEASE_URL,
+  isNativeAndroidApp,
+} from './mobile-bridge'
 import type { PoolMode } from './use-drive-workspace'
 
 export interface UnifiedStorageStripProps {
@@ -665,7 +669,17 @@ export function StorageAndSettingsView({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <a
-            href="https://github.com/SanyamVerma123/unified-drive-storage/releases/latest"
+            href={ANDROID_APK_RELEASE_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="glass-btn inline-flex items-center gap-1.5 rounded-full px-3.5 py-2.5 text-xs font-medium"
+          >
+            <UiIcon name="external" size={13} />
+            <span>GitHub Release</span>
+          </a>
+          <a
+            href={ANDROID_APK_DOWNLOAD_URL}
+            download="UnifiedDrive-mobile.apk"
             target="_blank"
             rel="noopener noreferrer"
             className="glass-btn-primary inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold text-white"

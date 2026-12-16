@@ -17,6 +17,8 @@ import {
 } from './drive-data'
 import { FilePocketThumb, GoogleDriveMark, UiIcon } from './drive-icons'
 import {
+  ANDROID_APK_DOWNLOAD_URL,
+  ANDROID_APK_RELEASE_URL,
   isNativeAndroidApp,
   openExternalUrlOnMobile,
   openGoogleAuthInMobile,
@@ -1375,6 +1377,7 @@ export function ProfileGlassModal({
   const [role, setRole] = useState(userRole)
   const [grad, setGrad] = useState(avatarGradient)
   const [draftTheme, setDraftTheme] = useState<GlassThemeId>(glassTheme)
+  const [copiedApk, setCopiedApk] = useState(false)
 
   const avatarChoices = [
     { label: 'Warm Amber Sunset', value: 'from-[#ea580c] to-[#f59e0b]' },
@@ -1535,6 +1538,53 @@ export function ProfileGlassModal({
                 </button>
               )
             })}
+          </div>
+        </div>
+
+        {/* Android Mobile APK Link in User Settings */}
+        <div className="glass-subpanel mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <span className="glass-success-badge rounded-full px-2.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.12em]">
+                {isNativeAndroidApp() ? 'Installed APK' : 'Android App'}
+              </span>
+              <span className="text-xs font-semibold">Unified Drive Mobile APK</span>
+            </div>
+            <p className="mt-1 text-[11px] glass-muted">
+              Install on your Android phone to share photos &amp; videos straight from Gallery and
+              open shared folders inside your app.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={async () => {
+                await navigator.clipboard?.writeText(ANDROID_APK_DOWNLOAD_URL)
+                setCopiedApk(true)
+                window.setTimeout(() => setCopiedApk(false), 2000)
+              }}
+              className="glass-btn rounded-full px-3 py-1.5 text-[11px] font-medium"
+            >
+              {copiedApk ? 'Copied Link' : 'Copy APK URL'}
+            </button>
+            <a
+              href={ANDROID_APK_RELEASE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="glass-btn rounded-full px-3 py-1.5 text-[11px] font-medium"
+            >
+              Release
+            </a>
+            <a
+              href={ANDROID_APK_DOWNLOAD_URL}
+              download="UnifiedDrive-mobile.apk"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="glass-btn-primary inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11px] font-semibold text-white"
+            >
+              <UiIcon name="download" size={12} />
+              <span>Download APK</span>
+            </a>
           </div>
         </div>
 
